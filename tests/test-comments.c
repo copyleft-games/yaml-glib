@@ -401,6 +401,96 @@ test_degenerate_documents(void)
     g_assert_nonnull(strstr(out, "just-a-scalar"));
 }
 
+/*
+ * A comment block with a blank line between it and the next key -- the
+ * way a generated config comments out an option it leaves at its
+ * default -- survives a round-trip, blocks apart as they were.  It used
+ * to belong to nothing: the walk upward stopped at the blank line, and
+ * the next write dropped every such block (clawtilla VENTURE #453).  The
+ * header is still the header, not the first key's.
+ */
+static gchar *
+round_trip(const gchar *src)
+{
+    g_autoptr(YamlParser) parser = NULL;
+    YamlNode *root = parse_with_comments(&parser, src);
+
+    return render_with_comments(root);
+}
+
+static void
+test_blank_separated_blocks_survive(void)
+{
+    const gchar *input =
+        "# the file\n"
+        "\n"
+        "daemon:\n"
+        "  # about state_dir\n"
+        "  state_dir: x\n"
+        "\n"
+        "  # # an option left at its default\n"
+        "  # pod_module_dir: null\n"
+        "\n"
+        "  # about log_level\n"
+        "  log_level: info\n";
+    g_autofree gchar *once = round_trip(input);
+    g_autofree gchar *twice = round_trip(once);
+
+    g_assert_cmpstr(once, ==, input);
+    g_assert_cmpstr(twice, ==, once);
+}
+
+/*
+ * A commented-out option after a section's last member stays in that
+ * section, at its indentation -- the section's foot comments -- rather
+ * than becoming the next key's and moving to its column, where
+ * uncommenting it would put it in the wrong section.  Nested too: an
+ * inner section's foot is its own, the outer's is the outer's.
+ */
+static void
+test_a_section_keeps_its_closing_comments(void)
+{
+    const gchar *input =
+        "daemon:\n"
+        "  state_dir: x\n"
+        "\n"
+        "  # # an option at the end of daemon\n"
+        "  # allow_unconfined_host: false\n"
+        "\n"
+        "defaults:\n"
+        "  inner:\n"
+        "    a: 1\n"
+        "    # inner's last word\n"
+        "  # defaults' last word\n"
+        "\n"
+        "egress:\n"
+        "  # # every option commented out\n"
+        "  # allow: []\n"
+        "\n"
+        "# about tail\n"
+        "tail: 1\n"
+        "# the end of the file\n";
+    g_autoptr(YamlParser) parser = NULL;
+    YamlNode *root = parse_with_comments(&parser, input);
+    YamlNode *daemon;
+    YamlNode *tail;
+    g_autofree gchar *once = round_trip(input);
+    g_autofree gchar *twice = round_trip(once);
+
+    g_assert_cmpstr(once, ==, input);
+    g_assert_cmpstr(twice, ==, once);
+
+    daemon = yaml_mapping_get_member(yaml_node_get_mapping(root), "daemon");
+    g_assert_nonnull(yaml_node_get_foot_comments(daemon));
+    g_assert_cmpstr(g_ptr_array_index(yaml_node_get_foot_comments(daemon), 1),
+                    ==, "allow_unconfined_host: false");
+    g_assert_true(yaml_node_get_foot_blank_before(daemon));
+
+    tail = yaml_mapping_get_member(yaml_node_get_mapping(root), "tail");
+    g_assert_cmpuint(yaml_node_get_leading_comments(tail)->len, ==, 1);
+    g_assert_cmpstr(nth_comment(tail, 0), ==, "about tail");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -431,6 +521,10 @@ main(int argc, char *argv[])
     g_test_add_func("/comments/copy-carries", test_copy_carries_comments);
     g_test_add_func("/comments/comment-only-document",
                     test_comment_only_document);
+    g_test_add_func("/comments/blank-separated-blocks-survive",
+                    test_blank_separated_blocks_survive);
+    g_test_add_func("/comments/a-section-keeps-its-closing-comments",
+                    test_a_section_keeps_its_closing_comments);
     g_test_add_func("/comments/degenerate-documents",
                     test_degenerate_documents);
 

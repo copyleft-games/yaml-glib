@@ -884,10 +884,12 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(YamlNode, yaml_node_unref)
  * yaml_node_get_leading_comments:
  * @node: a #YamlNode
  *
- * Gets the whole-line comments immediately preceding @node, in source
- * order, with the leading '#' and one following space removed.  A blank
- * line within the run is represented by an empty string, so an author's
- * paragraph breaks survive a round-trip.
+ * Gets the whole-line comments preceding @node, in source order, with
+ * the leading '#' and one following space removed: every comment block
+ * between @node and the content above it.  A bare '#' is an empty string;
+ * a blank line between two comment blocks is a %NULL element, so blocks
+ * separated by a blank line -- a commented-out option above the next key
+ * -- survive a round-trip.
  *
  * Returns: (transfer none) (nullable) (element-type utf8): the comments, or
  *   %NULL if @node has none
@@ -901,7 +903,9 @@ yaml_node_get_leading_comments(YamlNode *node);
  * @comments: (nullable) (element-type utf8): comment lines without '#', or
  *   %NULL to clear
  *
- * Replaces the leading comments of @node.  The array is copied.
+ * Replaces the leading comments of @node.  The array is copied.  A %NULL
+ * element is a blank line between two comment blocks, as
+ * yaml_node_get_leading_comments() gives it.
  */
 void
 yaml_node_set_leading_comments(YamlNode  *node,
@@ -964,6 +968,47 @@ yaml_node_get_blank_before(YamlNode *node);
 void
 yaml_node_set_blank_before(YamlNode *node,
                            gboolean  blank_before);
+
+/**
+ * yaml_node_get_foot_comments:
+ * @node: a #YamlNode
+ *
+ * Gets the comments after a mapping's last member, indented as its
+ * members -- a commented-out option at the end of a section -- in the
+ * form yaml_node_get_leading_comments() uses: a bare '#' is an empty
+ * string, a blank line between two blocks is %NULL.  Without them such a
+ * block belonged to the next key, at the next key's indentation, and a
+ * commented option moved out of its section on the first write.
+ *
+ * Returns: (transfer none) (nullable) (element-type utf8): the comments,
+ *   or %NULL if @node has none
+ */
+GPtrArray *
+yaml_node_get_foot_comments(YamlNode *node);
+
+/**
+ * yaml_node_set_foot_comments:
+ * @node: a #YamlNode
+ * @comments: (nullable) (element-type utf8): the comment lines, or %NULL
+ *   to clear
+ * @blank_before: whether a blank line separates them from the member
+ *   above
+ *
+ * Replaces the foot comments of @node.  The array is copied.
+ */
+void
+yaml_node_set_foot_comments(YamlNode  *node,
+                            GPtrArray *comments,
+                            gboolean   blank_before);
+
+/**
+ * yaml_node_get_foot_blank_before:
+ * @node: a #YamlNode
+ *
+ * Returns: whether a blank line sits above @node's foot comments
+ */
+gboolean
+yaml_node_get_foot_blank_before(YamlNode *node);
 
 /**
  * yaml_node_clear_comments:

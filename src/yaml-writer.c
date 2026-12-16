@@ -287,14 +287,17 @@ append_scalar_or_empty(GString  *out,
 }
 
 static void
+append_comment_lines(GString   *out,
+                     GPtrArray *comments,
+                     guint      depth,
+                     guint      indent_spaces);
+
+static void
 append_leading_comments(GString  *out,
                         YamlNode *node,
                         guint     depth,
                         guint     indent_spaces)
 {
-    GPtrArray *comments = yaml_node_get_leading_comments(node);
-    guint i;
-
     /*
      * The separator goes above the comment block, not between the block and
      * the key: the comment belongs to what follows it.
@@ -305,6 +308,36 @@ append_leading_comments(GString  *out,
     if (yaml_node_get_blank_before(node) && out->len > 0)
         g_string_append_c(out, '\n');
 
+    append_comment_lines(out, yaml_node_get_leading_comments(node), depth,
+                         indent_spaces);
+}
+
+/* A mapping's closing comments, after its last member, at its members' depth. */
+static void
+append_foot_comments(GString  *out,
+                     YamlNode *node,
+                     guint     depth,
+                     guint     indent_spaces)
+{
+    GPtrArray *comments = yaml_node_get_foot_comments(node);
+
+    if (comments == NULL)
+        return;
+
+    if (yaml_node_get_foot_blank_before(node) && out->len > 0)
+        g_string_append_c(out, '\n');
+
+    append_comment_lines(out, comments, depth, indent_spaces);
+}
+
+static void
+append_comment_lines(GString   *out,
+                     GPtrArray *comments,
+                     guint      depth,
+                     guint      indent_spaces)
+{
+    guint i;
+
     if (comments == NULL)
         return;
 
@@ -312,15 +345,17 @@ append_leading_comments(GString  *out,
     {
         const gchar *line = g_ptr_array_index(comments, i);
 
+        /* A blank line between two comment blocks, kept as one. */
+        if (line == NULL)
+        {
+            g_string_append_c(out, '\n');
+            continue;
+        }
+
         append_indent(out, depth, indent_spaces);
 
-        /*
-         * An empty comment line is emitted as a bare '#' rather than a
-         * blank line.  A blank line would end the comment run on the way
-         * back in, and the block would come apart a little more with every
-         * round-trip.
-         */
-        if (line == NULL || *line == '\0')
+        /* An empty comment line is a bare '#', as it was written. */
+        if (*line == '\0')
             g_string_append(out, "#\n");
         else
             g_string_append_printf(out, "# %s\n", line);
@@ -390,6 +425,17 @@ render_mapping(GString  *out,
             g_string_append_c(out, '\n');
             render_node(out, value, depth + 1, indent_spaces);
         }
+        else if (yaml_node_get_node_type(value) == YAML_NODE_NULL &&
+                 yaml_node_get_foot_comments(value) != NULL)
+        {
+            /*
+             * An empty section with its options commented out beneath it:
+             * written as it was, `key:` and the comments a level in.
+             */
+            append_trailing_comment(out, value);
+            g_string_append_c(out, '\n');
+            append_foot_comments(out, value, depth + 1, indent_spaces);
+        }
         else
         {
             g_string_append_c(out, ' ');
@@ -400,6 +446,8 @@ render_mapping(GString  *out,
     }
 
     g_list_free(keys);
+
+    append_foot_comments(out, node, depth, indent_spaces);
 }
 
 static void

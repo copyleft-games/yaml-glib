@@ -282,11 +282,21 @@ attach_comments(
 {
     GPtrArray *leading;
     const gchar *trailing;
+    gboolean blank_above = FALSE;
 
+    leading = yaml_comment_index_take_leading_full(comments, line,
+                                                   &blank_above);
+
+    /*
+     * With comments, the blank line that matters is the one above the
+     * topmost of them; without, the one directly above the node.
+     */
     yaml_node_set_blank_before(node,
-                               yaml_comment_index_has_blank_before(comments, line));
+                               leading != NULL
+                               ? blank_above
+                               : yaml_comment_index_has_blank_before(comments,
+                                                                     line));
 
-    leading = yaml_comment_index_take_leading(comments, line);
     if (leading != NULL)
     {
         yaml_node_set_leading_comments(node, leading);
@@ -417,6 +427,25 @@ convert_yaml_node(
                   g_ascii_strcasecmp(scalar_value, "null") == 0)))
             {
                 yaml_node_init_null(node);
+
+                /*
+                 * A key with nothing after it and its options commented out
+                 * beneath: those comments are its own, at their depth, or
+                 * they would become the next key's and move to its column.
+                 */
+                if (comments != NULL && anchor_line >= 0 &&
+                    (scalar_value == NULL || scalar_value[0] == '\0'))
+                {
+                    gboolean below_blank = FALSE;
+                    GPtrArray *below = yaml_comment_index_take_below(
+                        comments, (guint)anchor_line, &below_blank);
+
+                    if (below != NULL)
+                    {
+                        yaml_node_set_foot_comments(node, below, below_blank);
+                        g_ptr_array_unref(below);
+                    }
+                }
             }
             else
             {
@@ -515,6 +544,27 @@ convert_yaml_node(
                         );
                         yaml_node_unref(value);
                     }
+                }
+            }
+
+            /*
+             * Its own closing comments, after its members have taken
+             * theirs and before the key that follows does: a
+             * commented-out option at the end of a section stays in the
+             * section.  Block mappings only -- a flow mapping is one line.
+             */
+            if (comments != NULL &&
+                ynode->data.mapping.style != YAML_FLOW_MAPPING_STYLE)
+            {
+                gboolean foot_blank = FALSE;
+                GPtrArray *foot = yaml_comment_index_take_foot(
+                    comments, (guint)ynode->end_mark.line,
+                    (guint)ynode->start_mark.column, &foot_blank);
+
+                if (foot != NULL)
+                {
+                    yaml_node_set_foot_comments(node, foot, foot_blank);
+                    g_ptr_array_unref(foot);
                 }
             }
             break;

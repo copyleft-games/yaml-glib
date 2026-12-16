@@ -29,6 +29,7 @@ yaml_node_clear_internal(YamlNode *node)
     g_clear_pointer(&node->anchor, g_free);
     g_clear_pointer(&node->leading_comments, g_ptr_array_unref);
     g_clear_pointer(&node->trailing_comment, g_free);
+    g_clear_pointer(&node->foot_comments, g_ptr_array_unref);
 
     switch (node->type)
     {
@@ -365,6 +366,19 @@ yaml_node_copy(YamlNode *node)
     copy->anchor = g_strdup(node->anchor);
     copy->trailing_comment = g_strdup(node->trailing_comment);
     copy->blank_before = node->blank_before;
+    copy->foot_blank_before = node->foot_blank_before;
+
+    if (node->foot_comments != NULL)
+    {
+        guint foot_index;
+
+        copy->foot_comments = g_ptr_array_new_with_free_func(g_free);
+        for (foot_index = 0; foot_index < node->foot_comments->len;
+             foot_index++)
+            g_ptr_array_add(copy->foot_comments,
+                            g_strdup(g_ptr_array_index(node->foot_comments,
+                                                       foot_index)));
+    }
 
     /*
      * Comments are part of the node's content, not incidental metadata: a
@@ -1267,8 +1281,8 @@ yaml_node_set_leading_comments(YamlNode  *node,
     {
         const gchar *line = g_ptr_array_index(comments, comment_index);
 
-        g_ptr_array_add(node->leading_comments,
-                        g_strdup(line != NULL ? line : ""));
+        /* NULL is a blank line between two blocks, and stays one. */
+        g_ptr_array_add(node->leading_comments, g_strdup(line));
     }
 }
 
@@ -1320,6 +1334,48 @@ yaml_node_clear_comments(YamlNode *node)
 
     g_clear_pointer(&node->leading_comments, g_ptr_array_unref);
     g_clear_pointer(&node->trailing_comment, g_free);
+    g_clear_pointer(&node->foot_comments, g_ptr_array_unref);
+    node->foot_blank_before = FALSE;
+}
+
+GPtrArray *
+yaml_node_get_foot_comments(YamlNode *node)
+{
+    g_return_val_if_fail(node != NULL, NULL);
+
+    return node->foot_comments;
+}
+
+void
+yaml_node_set_foot_comments(YamlNode  *node,
+                            GPtrArray *comments,
+                            gboolean   blank_before)
+{
+    guint i;
+
+    g_return_if_fail(node != NULL);
+    g_return_if_fail(!node->immutable);
+
+    g_clear_pointer(&node->foot_comments, g_ptr_array_unref);
+    node->foot_blank_before = FALSE;
+
+    if (comments == NULL || comments->len == 0)
+        return;
+
+    /* Copied, as the leading comments are; NULL stays a blank line. */
+    node->foot_comments = g_ptr_array_new_with_free_func(g_free);
+    for (i = 0; i < comments->len; i++)
+        g_ptr_array_add(node->foot_comments,
+                        g_strdup(g_ptr_array_index(comments, i)));
+    node->foot_blank_before = blank_before;
+}
+
+gboolean
+yaml_node_get_foot_blank_before(YamlNode *node)
+{
+    g_return_val_if_fail(node != NULL, FALSE);
+
+    return node->foot_blank_before;
 }
 
 gboolean
@@ -1345,5 +1401,6 @@ yaml_node_has_comments(YamlNode *node)
     g_return_val_if_fail(node != NULL, FALSE);
 
     return (node->leading_comments != NULL && node->leading_comments->len > 0) ||
-           node->trailing_comment != NULL;
+           node->trailing_comment != NULL ||
+           (node->foot_comments != NULL && node->foot_comments->len > 0);
 }

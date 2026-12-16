@@ -48,14 +48,54 @@ void
 yaml_comment_index_free(YamlCommentIndex *index);
 
 /*
- * Collects the run of whole-line comments immediately above @line
- * (0-based), in source order, with '#' and one following space removed.
- * Blank lines inside the run are kept as empty strings; blank lines at the
- * start of the result are trimmed.
+ * Collects the whole-line comments above @line (0-based), in source
+ * order, with '#' and one following space removed: the comment blocks
+ * that end at @line, including any separated from it, and from each
+ * other, by blank lines -- up to content, a line already taken (the
+ * file's header) or the top of the file.  A blank line between two
+ * comment lines is a NULL element; a bare '#' is an empty string.
+ * Blank lines above the topmost comment are not in the result: whether
+ * there were any is @blank_above.
  *
  * Returns: (transfer full) (nullable): a GPtrArray of gchar*, or NULL when
  *   there is no comment above @line.
  */
+GPtrArray *
+yaml_comment_index_take_leading_full(YamlCommentIndex *index,
+                                     guint             line,
+                                     gboolean         *blank_above);
+
+/*
+ * The comments at the end of a block mapping that ends at @end_line
+ * (0-based, the line of whatever follows it): those indented at
+ * @min_column or deeper -- the mapping's members' column -- above
+ * @end_line and below its last member, with the blank lines between them
+ * as NULL elements.  @blank_above says whether a blank line separates
+ * them from the member above.  Taken, so the next key does not claim
+ * them too.
+ *
+ * Returns: (transfer full) (nullable): a GPtrArray of gchar*, or NULL
+ */
+GPtrArray *
+yaml_comment_index_take_foot(YamlCommentIndex *index,
+                             guint             end_line,
+                             guint             min_column,
+                             gboolean         *blank_above);
+
+/*
+ * The comments indented beneath @key_line (0-based) whose value is empty
+ * -- a section whose every option is commented out -- down to content or
+ * a comment no deeper than the key, with blank lines between them as
+ * NULL elements.  Taken.
+ *
+ * Returns: (transfer full) (nullable): a GPtrArray of gchar*, or NULL
+ */
+GPtrArray *
+yaml_comment_index_take_below(YamlCommentIndex *index,
+                              guint             key_line,
+                              gboolean         *blank_above);
+
+/* yaml_comment_index_take_leading_full() without @blank_above. */
 GPtrArray *
 yaml_comment_index_take_leading(YamlCommentIndex *index,
                                 guint             line);

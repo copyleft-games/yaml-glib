@@ -44,15 +44,21 @@ struct _YamlNode
      * the source text, anchored by line number, and are only populated when
      * yaml_parser_set_capture_comments() asked for them.
      *
-     * leading_comments holds the run of whole-line comments immediately
-     * above the node, in source order, without the leading '#'.  A blank
-     * line inside that run is preserved as an empty string so round-tripping
-     * keeps the author's paragraph breaks.
+     * leading_comments holds the whole-line comments above the node, in
+     * source order, without the leading '#'.  A bare '#' is an empty
+     * string; a blank line between two comment blocks is a NULL element.
      *
      * trailing_comment is a comment that shared the node's own line.
+     *
+     * foot_comments, on a mapping, are the comments after its last member
+     * and indented as its members -- a commented-out option at the end of
+     * a section -- in the same form as leading_comments, with
+     * foot_blank_before saying whether a blank line sat above them.
      */
     GPtrArray    *leading_comments;  /* gchar*, or NULL when there are none */
     gchar        *trailing_comment;
+    GPtrArray    *foot_comments;     /* gchar*, or NULL when there are none */
+    gboolean      foot_blank_before;
 
     /*
      * Whether a blank line sat above this node (or above its comment block)

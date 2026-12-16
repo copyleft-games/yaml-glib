@@ -21,6 +21,8 @@ typedef struct {
     gchar        *comment;    /* owned; NULL when there is none */
     gint          last_token_end_col;  /* -1 when no token ends on this line */
     gboolean      inside_token;        /* a multi-line token covers this line */
+    guint         column;              /* where a whole-line comment's '#' is */
+    guint         indent;              /* the line's leading whitespace */
 } YamlLineInfo;
 
 struct _YamlCommentIndex {
@@ -181,6 +183,8 @@ yaml_comment_index_new(const gchar *data, gsize length)
         while (*p == ' ' || *p == '\t')
             p++;
 
+        info->indent = (guint)(p - line);
+
         if (*p == '\0' || *p == '\r')
         {
             info->kind = LINE_BLANK;
@@ -190,6 +194,7 @@ yaml_comment_index_new(const gchar *data, gsize length)
         if (*p == '#')
         {
             info->kind = LINE_COMMENT;
+            info->column = (guint)(p - line);
             info->comment = extract_comment_text(line, (gsize)(p - line));
             continue;
         }
@@ -234,13 +239,17 @@ yaml_comment_index_free(YamlCommentIndex *index)
 }
 
 GPtrArray *
-yaml_comment_index_take_leading(YamlCommentIndex *index, guint line)
+yaml_comment_index_take_leading_full(YamlCommentIndex *index, guint line,
+                                     gboolean *blank_above)
 {
     GPtrArray *out;
     GPtrArray *reversed;
     gint cursor;
     guint i;
     gboolean saw_comment = FALSE;
+
+    if (blank_above != NULL)
+        *blank_above = FALSE;
 
     g_return_val_if_fail(index != NULL, NULL);
 
@@ -250,35 +259,49 @@ yaml_comment_index_take_leading(YamlCommentIndex *index, guint line)
     reversed = g_ptr_array_new_with_free_func(g_free);
 
     /*
-     * Walk upward while the lines are comments, stopping at content OR at a
-     * blank line.
+     * Walk upward over comments and the blank lines between them,
+     * stopping at content, at a line already taken, or at the top.
      *
-     * The blank line is the interesting part.  It is what separates a file's
-     * header block from the first key beneath it:
-     *
-     *     # clawtilla configuration      <- about the file
-     *     # second header line
-     *                                    <- this blank is the separator
-     *     # About the daemon.            <- about `daemon`
-     *     daemon:
-     *
-     * Without it, `daemon` swallows the whole thing and the file header
-     * reappears indented under the first key on the way back out.
+     * It used to stop at the first blank line.  That kept a file's header
+     * off its first key -- but the header is taken first and marked
+     * consumed, so it stops this walk anyway -- and it left every comment
+     * block with a blank line under it belonging to nothing: the parse
+     * kept it nowhere and the next write dropped it.  A generated config
+     * that comments out every option it leaves at its default lost all of
+     * them, with their explanations, on the first write (clawtilla
+     * VENTURE #453).  A blank line between comment lines is kept as NULL,
+     * so the blocks come back apart, as they were.
      */
     for (cursor = (gint)line - 1; cursor >= 0; cursor--)
     {
         YamlLineInfo *info = &g_array_index(index->lines, YamlLineInfo, cursor);
 
-        if (info->kind != LINE_COMMENT)
+        if (g_hash_table_contains(index->consumed, GINT_TO_POINTER(cursor)))
             break;
 
-        if (g_hash_table_contains(index->consumed, GINT_TO_POINTER(cursor)))
+        if (info->kind == LINE_BLANK)
+        {
+            g_ptr_array_add(reversed, NULL);
+            continue;
+        }
+
+        if (info->kind != LINE_COMMENT)
             break;
 
         g_ptr_array_add(reversed, g_strdup(info->comment ? info->comment : ""));
         saw_comment = TRUE;
 
         g_hash_table_add(index->consumed, GINT_TO_POINTER(cursor));
+    }
+
+    /* Blank lines above the topmost comment are the node's blank_before. */
+    while (reversed->len > 0 &&
+           g_ptr_array_index(reversed, reversed->len - 1) == NULL)
+    {
+        g_ptr_array_remove_index(reversed, reversed->len - 1);
+
+        if (blank_above != NULL && saw_comment)
+            *blank_above = TRUE;
     }
 
     if (!saw_comment)
@@ -289,16 +312,126 @@ yaml_comment_index_take_leading(YamlCommentIndex *index, guint line)
 
     out = g_ptr_array_new_with_free_func(g_free);
     for (i = reversed->len; i > 0; i--)
-        g_ptr_array_add(out, g_strdup(g_ptr_array_index(reversed, i - 1)));
+    {
+        const gchar *comment = g_ptr_array_index(reversed, i - 1);
+
+        g_ptr_array_add(out, comment != NULL ? g_strdup(comment) : NULL);
+    }
 
     g_ptr_array_unref(reversed);
 
-    if (out->len == 0)
+    return out;
+}
+
+GPtrArray *
+yaml_comment_index_take_leading(YamlCommentIndex *index, guint line)
+{
+    return yaml_comment_index_take_leading_full(index, line, NULL);
+}
+
+GPtrArray *
+yaml_comment_index_take_foot(YamlCommentIndex *index, guint end_line,
+                             guint min_column, gboolean *blank_above)
+{
+    GPtrArray *reversed;
+    GPtrArray *out;
+    gint cursor;
+    guint i;
+    gboolean saw_comment = FALSE;
+
+    if (blank_above != NULL)
+        *blank_above = FALSE;
+
+    g_return_val_if_fail(index != NULL, NULL);
+
+    if (end_line == 0)
+        return NULL;
+
+    if (end_line > index->lines->len)
+        end_line = index->lines->len;
+
+    reversed = g_ptr_array_new_with_free_func(g_free);
+
+    /*
+     * Upward from where the mapping ends, over the comments indented as
+     * its members (or deeper) and the blank lines between them, to its
+     * last member's content.  A shallower comment belongs to whatever
+     * comes next, and a line already taken -- an inner mapping's own foot
+     * -- ends the walk as content would.
+     */
+    /*
+     * libyaml ends a block mapping at the next shallower token, so the
+     * walk can start below comments that belong to that token -- the next
+     * key's own, at its column.  Those, and the blank lines among them,
+     * are stepped over (and left for that key) until the first comment
+     * indented as this mapping's members.
+     */
+    for (cursor = (gint)end_line - 1; cursor >= 0; cursor--)
     {
-        g_ptr_array_unref(out);
+        YamlLineInfo *info = &g_array_index(index->lines, YamlLineInfo, cursor);
+
+        if (g_hash_table_contains(index->consumed, GINT_TO_POINTER(cursor)))
+            break;
+
+        if (info->kind == LINE_BLANK)
+            continue;
+
+        if (info->kind != LINE_COMMENT || info->column >= min_column)
+            break;
+    }
+
+    for (; cursor >= 0; cursor--)
+    {
+        YamlLineInfo *info = &g_array_index(index->lines, YamlLineInfo, cursor);
+
+        if (g_hash_table_contains(index->consumed, GINT_TO_POINTER(cursor)))
+            break;
+
+        if (info->kind == LINE_BLANK)
+        {
+            g_ptr_array_add(reversed, NULL);
+            continue;
+        }
+
+        if (info->kind != LINE_COMMENT || info->column < min_column)
+            break;
+
+        g_ptr_array_add(reversed, g_strdup(info->comment ? info->comment : ""));
+        saw_comment = TRUE;
+        g_hash_table_add(index->consumed, GINT_TO_POINTER(cursor));
+    }
+
+    /* Blank lines below the block are the next key's, not the foot's. */
+    while (reversed->len > 0 && g_ptr_array_index(reversed, 0) == NULL)
+        g_ptr_array_remove_index(reversed, 0);
+
+    /* Blank lines above it say a blank line separates it from the member. */
+    while (reversed->len > 0 &&
+           g_ptr_array_index(reversed, reversed->len - 1) == NULL)
+    {
+        g_ptr_array_remove_index(reversed, reversed->len - 1);
+
+        if (blank_above != NULL)
+            *blank_above = TRUE;
+    }
+
+    if (!saw_comment || reversed->len == 0)
+    {
+        g_ptr_array_unref(reversed);
+        if (blank_above != NULL)
+            *blank_above = FALSE;
         return NULL;
     }
 
+    out = g_ptr_array_new_with_free_func(g_free);
+    for (i = reversed->len; i > 0; i--)
+    {
+        const gchar *comment = g_ptr_array_index(reversed, i - 1);
+
+        g_ptr_array_add(out, comment != NULL ? g_strdup(comment) : NULL);
+    }
+
+    g_ptr_array_unref(reversed);
     return out;
 }
 
@@ -412,4 +545,68 @@ yaml_comment_index_get_trailing(YamlCommentIndex *index, guint line)
         return NULL;
 
     return info->comment;
+}
+
+GPtrArray *
+yaml_comment_index_take_below(YamlCommentIndex *index, guint key_line,
+                              gboolean *blank_above)
+{
+    GPtrArray *out;
+    guint min_column;
+    guint cursor;
+    gboolean saw_comment = FALSE;
+
+    if (blank_above != NULL)
+        *blank_above = FALSE;
+
+    g_return_val_if_fail(index != NULL, NULL);
+
+    if (key_line >= index->lines->len)
+        return NULL;
+
+    /* Deeper than the key: a member it would have, had it any. */
+    min_column = g_array_index(index->lines, YamlLineInfo, key_line).indent + 1;
+    out = g_ptr_array_new_with_free_func(g_free);
+
+    for (cursor = key_line + 1; cursor < index->lines->len; cursor++)
+    {
+        YamlLineInfo *info = &g_array_index(index->lines, YamlLineInfo, cursor);
+
+        if (g_hash_table_contains(index->consumed, GINT_TO_POINTER((gint)cursor)))
+            break;
+
+        if (info->kind == LINE_BLANK)
+        {
+            if (!saw_comment)
+            {
+                if (blank_above != NULL)
+                    *blank_above = TRUE;
+                continue;
+            }
+
+            g_ptr_array_add(out, NULL);
+            continue;
+        }
+
+        if (info->kind != LINE_COMMENT || info->column < min_column)
+            break;
+
+        g_ptr_array_add(out, g_strdup(info->comment ? info->comment : ""));
+        saw_comment = TRUE;
+        g_hash_table_add(index->consumed, GINT_TO_POINTER((gint)cursor));
+    }
+
+    /* Blank lines below the block are the next key's. */
+    while (out->len > 0 && g_ptr_array_index(out, out->len - 1) == NULL)
+        g_ptr_array_remove_index(out, out->len - 1);
+
+    if (!saw_comment)
+    {
+        g_ptr_array_unref(out);
+        if (blank_above != NULL)
+            *blank_above = FALSE;
+        return NULL;
+    }
+
+    return out;
 }
