@@ -35,7 +35,7 @@ sudo make install
 This installs:
 
 - Headers to =/usr/local/include/yaml-glib/=
-- Shared library (=libyaml-glib-1.0.so.1.0.0=) to =/usr/local/lib64/=
+- Shared library (=libyaml-glib-1.0.so.1.0.1=) to =/usr/local/lib64/=
 - Static library (=libyaml-glib-1.0.a=) to =/usr/local/lib64/=
 - pkg-config file (=yaml-glib-1.0.pc=) to =/usr/local/lib64/pkgconfig/=
 

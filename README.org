@@ -123,7 +123,7 @@ Release builds go to =build/release/=, debug builds to =build/debug/=:
 #+begin_example
 build/release/
 ├── libyaml-glib-1.0.a           # Static library
-├── libyaml-glib-1.0.so.1.0.0    # Shared library
+├── libyaml-glib-1.0.so.1.0.1    # Shared library
 ├── libyaml-glib-1.0.so.1        # Soname symlink
 ├── libyaml-glib-1.0.so          # Development symlink
 ├── yaml-glib-1.0.pc             # pkg-config file
