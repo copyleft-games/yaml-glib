@@ -389,7 +389,8 @@ test_builder_get_document(void)
     yaml_builder_add_string_value(builder, "value");
     yaml_builder_end_mapping(builder);
 
-    YamlDocument *doc = yaml_builder_get_document(builder);
+    /* transfer full: a new document each call */
+    g_autoptr(YamlDocument) doc = yaml_builder_get_document(builder);
     g_assert_nonnull(doc);
 
     YamlNode *root = yaml_document_get_root(doc);

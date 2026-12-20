@@ -192,7 +192,7 @@ test_json_to_yaml_object(void)
     json_object_set_int_member(json_obj, "age", 25);
 
     json_node = json_node_new(JSON_NODE_OBJECT);
-    json_node_set_object(json_node, json_obj);
+    json_node_take_object(json_node, json_obj);
 
     yaml_node = yaml_node_from_json_node(json_node);
     g_assert_cmpint(yaml_node_get_node_type(yaml_node), ==, YAML_NODE_MAPPING);
@@ -221,7 +221,7 @@ test_json_to_yaml_array(void)
     json_array_add_string_element(json_array, "c");
 
     json_node = json_node_new(JSON_NODE_ARRAY);
-    json_node_set_array(json_node, json_array);
+    json_node_take_array(json_node, json_array);
 
     yaml_node = yaml_node_from_json_node(json_node);
     g_assert_cmpint(yaml_node_get_node_type(yaml_node), ==, YAML_NODE_SEQUENCE);

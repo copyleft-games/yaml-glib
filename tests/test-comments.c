@@ -322,7 +322,8 @@ test_empty_collections_round_trip(void)
 static void
 test_comments_can_be_set_by_hand(void)
 {
-    g_autoptr(YamlNode) root = yaml_node_new_mapping(yaml_mapping_new());
+    /* the mapping is transfer none: NULL lets the node make its own */
+    g_autoptr(YamlNode) root = yaml_node_new_mapping(NULL);
     g_autoptr(YamlNode) value = yaml_node_new_string("info");
     g_autofree gchar *out = NULL;
 
