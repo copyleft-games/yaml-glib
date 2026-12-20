@@ -292,7 +292,7 @@ Creates a new integer scalar node.
 YamlNode *yaml_node_new_double(gdouble value);
 #+end_src
 
-Creates a new double scalar node.
+Creates a new double scalar node. A non-finite value is spelled =.nan=, =.inf= or =-.inf=, so it is written out the way YAML reads it back.
 
 *Parameters:*
 
@@ -766,7 +766,7 @@ Sets the node to a double scalar.
 gdouble yaml_node_get_double(YamlNode *node);
 #+end_src
 
-Gets the double value of a scalar node. The whole scalar must be the number: =3.5x= is 0.0, not 3.5.
+Gets the double value of a scalar node. The whole scalar must be the number: =3.5x= is 0.0, not 3.5. Floats follow the YAML 1.2 core schema: =1.5=, =.5=, =5.=, =-1.5e3=, and the non-finite values only as =.inf=, =-.inf= and =.nan= (any of the three cases the schema allows). =nan=, =inf=, =Infinity=, hex floats such as =0x1p4= and text with blanks around it are strings, and read as 0.0.
 
 *Parameters:*
 

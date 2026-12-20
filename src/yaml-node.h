@@ -651,7 +651,9 @@ yaml_node_set_double(
  * @node: a #YamlNode
  *
  * Gets the double value of a scalar @node. The whole scalar must be the
- * number: `3.5x` is not 3.5.
+ * number: `3.5x` is not 3.5. Floats follow the YAML 1.2 core schema, so
+ * the non-finite values are `.inf`, `-.inf` and `.nan`; `nan`, `inf`,
+ * `Infinity` and hex floats are strings and read as 0.0.
  *
  * Returns: the double value, or 0.0 if not a number
  *
@@ -874,6 +876,9 @@ yaml_node_from_json_node(JsonNode *json_node);
  * %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers back to itself, is
  * refused: this logs a warning and returns %NULL.  Use
  * yaml_node_to_json_node_full() to be told why instead.
+ *
+ * JSON cannot spell a non-finite number, so `.inf`, `-.inf` and `.nan`
+ * become JSON strings holding their YAML text.
  *
  * Returns: (transfer full) (nullable): a new #JsonNode, or %NULL when the
  *   expansion was refused

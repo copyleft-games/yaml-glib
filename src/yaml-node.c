@@ -13,6 +13,7 @@
 #include "yaml-private.h"
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
 G_DEFINE_BOXED_TYPE(YamlNode, yaml_node,
                     yaml_node_ref, yaml_node_unref)
@@ -85,13 +86,141 @@ parse_core_int(
 }
 
 /*
+ * parse_core_float:
+ * @text: a plain scalar
+ * @out: (out): the value
+ *
+ * Reads @text as a YAML 1.2 core-schema float, the whole scalar or
+ * nothing:
+ *
+ *   [-+]? ( \. [0-9]+ | [0-9]+ ( \. [0-9]* )? ) ( [eE] [-+]? [0-9]+ )?
+ *   [-+]? \. ( inf | Inf | INF )
+ *   \. ( nan | NaN | NAN )
+ *
+ * g_ascii_strtod() alone also takes nan, inf, Infinity, hex floats and
+ * leading blanks, so a person named Nan or a description reading
+ * "Infinity" became a double -- and json-glib writes a non-finite double
+ * as nan.0 / inf.0, which is not JSON, so one such field made a whole
+ * JSON reply unparseable (VENTURE #904).
+ *
+ * Returns: %TRUE when @text is a float
+ */
+static gboolean
+parse_core_float(
+    const gchar *text,
+    gdouble     *out
+)
+{
+    const gchar *p;
+    gboolean negative;
+    gboolean digits;
+
+    p = text;
+    negative = (*p == '-');
+    if (*p == '-' || *p == '+')
+        p++;
+
+    /* the non-finite spellings; only infinity takes a sign */
+    if (*p == '.' && (g_str_equal(p + 1, "inf") || g_str_equal(p + 1, "Inf") ||
+                      g_str_equal(p + 1, "INF")))
+    {
+        *out = negative ? -INFINITY : INFINITY;
+        return TRUE;
+    }
+    if (p == text && (g_str_equal(p, ".nan") || g_str_equal(p, ".NaN") ||
+                      g_str_equal(p, ".NAN")))
+    {
+        *out = NAN;
+        return TRUE;
+    }
+
+    /* mantissa: digits with an optional fraction, or a fraction alone */
+    digits = FALSE;
+    while (g_ascii_isdigit(*p))
+    {
+        p++;
+        digits = TRUE;
+    }
+    if (*p == '.')
+    {
+        p++;
+        if (!digits && !g_ascii_isdigit(*p))
+            return FALSE;
+        while (g_ascii_isdigit(*p))
+        {
+            p++;
+            digits = TRUE;
+        }
+    }
+    if (!digits)
+        return FALSE;
+
+    /* exponent */
+    if (*p == 'e' || *p == 'E')
+    {
+        p++;
+        if (*p == '-' || *p == '+')
+            p++;
+        if (!g_ascii_isdigit(*p))
+            return FALSE;
+        while (g_ascii_isdigit(*p))
+            p++;
+    }
+    if (*p != '\0')
+        return FALSE;
+
+    /* the grammar is a subset of what strtod reads, so it reads it all */
+    *out = g_ascii_strtod(text, NULL);
+    return TRUE;
+}
+
+/*
+ * parse_plain_boolean:
+ * @text: a plain scalar
+ * @out: (out): the value
+ *
+ * The spellings a plain scalar is read as a boolean by: the YAML 1.2
+ * core forms plus the YAML 1.1 yes/no/on/off, which this library has
+ * always accepted.
+ *
+ * Returns: %TRUE when @text is a boolean
+ */
+static gboolean
+parse_plain_boolean(
+    const gchar *text,
+    gboolean    *out
+)
+{
+    if (g_str_equal(text, "true") || g_str_equal(text, "True") ||
+        g_str_equal(text, "TRUE") || g_str_equal(text, "yes") ||
+        g_str_equal(text, "Yes") || g_str_equal(text, "YES") ||
+        g_str_equal(text, "on") || g_str_equal(text, "On") ||
+        g_str_equal(text, "ON"))
+    {
+        *out = TRUE;
+        return TRUE;
+    }
+
+    if (g_str_equal(text, "false") || g_str_equal(text, "False") ||
+        g_str_equal(text, "FALSE") || g_str_equal(text, "no") ||
+        g_str_equal(text, "No") || g_str_equal(text, "NO") ||
+        g_str_equal(text, "off") || g_str_equal(text, "Off") ||
+        g_str_equal(text, "OFF"))
+    {
+        *out = FALSE;
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+/*
  * Internal helper to parse scalar string to typed values.
  */
 void
 yaml_node_parse_scalar_internal(YamlNode *node)
 {
     const gchar *value;
-    gchar *endptr;
 
     g_return_if_fail(node != NULL);
     g_return_if_fail(node->type == YAML_NODE_SCALAR);
@@ -106,25 +235,9 @@ yaml_node_parse_scalar_internal(YamlNode *node)
     node->data.scalar.has_boolean = FALSE;
 
     /* Try boolean */
-    if (g_str_equal(value, "true") || g_str_equal(value, "True") ||
-        g_str_equal(value, "TRUE") || g_str_equal(value, "yes") ||
-        g_str_equal(value, "Yes") || g_str_equal(value, "YES") ||
-        g_str_equal(value, "on") || g_str_equal(value, "On") ||
-        g_str_equal(value, "ON"))
+    if (parse_plain_boolean(value, &node->data.scalar.boolean_value))
     {
         node->data.scalar.has_boolean = TRUE;
-        node->data.scalar.boolean_value = TRUE;
-        return;
-    }
-
-    if (g_str_equal(value, "false") || g_str_equal(value, "False") ||
-        g_str_equal(value, "FALSE") || g_str_equal(value, "no") ||
-        g_str_equal(value, "No") || g_str_equal(value, "NO") ||
-        g_str_equal(value, "off") || g_str_equal(value, "Off") ||
-        g_str_equal(value, "OFF"))
-    {
-        node->data.scalar.has_boolean = TRUE;
-        node->data.scalar.boolean_value = FALSE;
         return;
     }
 
@@ -138,8 +251,7 @@ yaml_node_parse_scalar_internal(YamlNode *node)
     }
 
     /* Try double */
-    node->data.scalar.double_value = g_ascii_strtod(value, &endptr);
-    if (endptr != value && *endptr == '\0')
+    if (parse_core_float(value, &node->data.scalar.double_value))
     {
         node->data.scalar.has_double = TRUE;
         return;
@@ -290,7 +402,16 @@ yaml_node_init_double(
     g_return_val_if_fail(node != NULL, NULL);
 
     node->type = YAML_NODE_SCALAR;
-    node->data.scalar.value = g_strdup_printf("%g", value);
+    /*
+     * printf spells these nan and inf, which a parser reads back as the
+     * strings "nan" and "inf"; YAML spells them .nan and .inf.
+     */
+    if (isnan(value))
+        node->data.scalar.value = g_strdup(".nan");
+    else if (isinf(value))
+        node->data.scalar.value = g_strdup(value < 0 ? "-.inf" : ".inf");
+    else
+        node->data.scalar.value = g_strdup_printf("%g", value);
     node->data.scalar.style = YAML_SCALAR_STYLE_PLAIN;
     node->data.scalar.has_int = FALSE;
     node->data.scalar.has_double = TRUE;
@@ -953,12 +1074,13 @@ yaml_node_get_double(YamlNode *node)
     /* the whole scalar or nothing, as for yaml_node_get_int() */
     if (node->data.scalar.value != NULL)
     {
-        const gchar *value = node->data.scalar.value;
-        gchar *end = NULL;
+        gint64 whole;
         gdouble parsed;
 
-        parsed = g_ascii_strtod(value, &end);
-        if (end != value && *end == '\0')
+        /* the same grammar as a plain scalar: "Infinity" is not a number */
+        if (parse_core_int(node->data.scalar.value, &whole))
+            return (gdouble)whole;
+        if (parse_core_float(node->data.scalar.value, &parsed))
             return parsed;
     }
 
@@ -1491,7 +1613,13 @@ to_json_node(YamlNode *node)
             {
                 json_node_set_int(json_node, node->data.scalar.int_value);
             }
-            else if (node->data.scalar.has_double)
+            /*
+             * JSON has no spelling for a non-finite number: json-glib
+             * writes nan.0 and inf.0, and no parser reads the reply that
+             * carries them.  .inf and .nan go out as their YAML text.
+             */
+            else if (node->data.scalar.has_double &&
+                     isfinite(node->data.scalar.double_value))
             {
                 json_node_set_double(json_node, node->data.scalar.double_value);
             }

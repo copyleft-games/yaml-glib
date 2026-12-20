@@ -9,6 +9,7 @@
 
 #include <glib.h>
 #include <json-glib/json-glib.h>
+#include <math.h>
 #include "yaml-glib.h"
 
 /* Test converting YamlNode to JsonNode - scalar */
@@ -313,6 +314,90 @@ test_document_json_conversion(void)
     g_object_unref(parser);
 }
 
+/*
+ * A float is the core-schema grammar, the whole scalar or nothing, and no
+ * non-finite number reaches JSON as one (VENTURE #904).  strtod took
+ * nan, inf, Infinity and hex floats, and json-glib wrote the resulting
+ * NaN and infinity as nan.0 and inf.0, so the whole reply failed to parse.
+ */
+static void
+test_yaml_to_json_non_finite(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    g_autoptr(JsonNode) json = NULL;
+    g_autoptr(JsonParser) json_parser = json_parser_new();
+    g_autofree gchar *text = NULL;
+    g_autoptr(YamlNode) built_nan = NULL;
+    g_autoptr(YamlNode) built_inf = NULL;
+    g_autoptr(JsonNode) built_json = NULL;
+    YamlMapping *mapping;
+    JsonObject *object;
+    static const gchar *const strings[] = {
+        "nan", "inf", "Infinity", "hex", "lone_dot", "exponent_only", NULL
+    };
+    guint i;
+
+    g_assert_true(yaml_parser_load_from_data(parser,
+        "nan: nan\n"
+        "inf: inf\n"
+        "Infinity: Infinity\n"
+        "hex: 0x1p4\n"
+        "lone_dot: .\n"
+        "exponent_only: 1e\n"
+        "yaml_nan: .nan\n"
+        "yaml_inf: .inf\n"
+        "yaml_ninf: -.Inf\n"
+        "half: .5\n"
+        "trailing_dot: 5.\n"
+        "exponent: -1.5E+3\n",
+        -1, &error));
+    g_assert_no_error(error);
+
+    json = yaml_node_to_json_node(yaml_parser_get_root(parser));
+    text = json_to_string(json, FALSE);
+    g_assert_true(json_parser_load_from_data(json_parser, text, -1, &error));
+    g_assert_no_error(error);
+
+    object = json_node_get_object(json);
+    for (i = 0; strings[i] != NULL; i++)
+    {
+        JsonNode *member = json_object_get_member(object, strings[i]);
+
+        g_assert_cmpint(json_node_get_value_type(member), ==, G_TYPE_STRING);
+    }
+
+    /* the YAML spellings are floats, and go out as their text */
+    g_assert_cmpstr(json_object_get_string_member(object, "yaml_nan"), ==,
+                    ".nan");
+    g_assert_cmpstr(json_object_get_string_member(object, "yaml_inf"), ==,
+                    ".inf");
+    g_assert_cmpstr(json_object_get_string_member(object, "yaml_ninf"), ==,
+                    "-.Inf");
+    g_assert_cmpfloat(json_object_get_double_member(object, "half"), ==, 0.5);
+    g_assert_cmpfloat(json_object_get_double_member(object, "trailing_dot"),
+                      ==, 5.0);
+    g_assert_cmpfloat(json_object_get_double_member(object, "exponent"), ==,
+                      -1500.0);
+
+    mapping = yaml_node_get_mapping(yaml_parser_get_root(parser));
+    g_assert_true(isnan(yaml_mapping_get_double_member(mapping, "yaml_nan")));
+    g_assert_true(isinf(yaml_mapping_get_double_member(mapping, "yaml_inf")));
+    g_assert_cmpfloat(yaml_mapping_get_double_member(mapping, "yaml_ninf"),
+                      <, 0.0);
+    g_assert_cmpfloat(yaml_mapping_get_double_member(mapping, "Infinity"),
+                      ==, 0.0);
+    g_assert_cmpfloat(yaml_mapping_get_double_member(mapping, "hex"), ==, 0.0);
+
+    /* a non-finite double built in code is spelled the YAML way */
+    built_nan = yaml_node_new_double(NAN);
+    built_inf = yaml_node_new_double(-INFINITY);
+    g_assert_cmpstr(yaml_node_get_string(built_nan), ==, ".nan");
+    g_assert_cmpstr(yaml_node_get_string(built_inf), ==, "-.inf");
+    built_json = yaml_node_to_json_node(built_inf);
+    g_assert_cmpstr(json_node_get_string(built_json), ==, "-.inf");
+}
+
 int
 main(
     int   argc,
@@ -326,6 +411,8 @@ main(
     g_test_add_func("/json/yaml_to_json/null", test_yaml_to_json_null);
     g_test_add_func("/json/yaml_to_json/mapping", test_yaml_to_json_mapping);
     g_test_add_func("/json/yaml_to_json/sequence", test_yaml_to_json_sequence);
+    g_test_add_func("/json/yaml_to_json/non-finite",
+                    test_yaml_to_json_non_finite);
 
     /* JSON to YAML tests */
     g_test_add_func("/json/json_to_yaml/scalar", test_json_to_yaml_scalar);
