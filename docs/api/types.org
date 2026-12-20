@@ -196,7 +196,8 @@ typedef enum {
     YAML_GLIB_PARSER_ERROR_PARSE,
     YAML_GLIB_PARSER_ERROR_SCANNER,
     YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT,
-    YAML_GLIB_PARSER_ERROR_UNKNOWN
+    YAML_GLIB_PARSER_ERROR_UNKNOWN,
+    YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION
 } YamlGlibParserError;
 #+end_src
 
@@ -207,6 +208,7 @@ typedef enum {
 | 2    | =YAML_GLIB_PARSER_ERROR_SCANNER=        | A lexical scanning error occurred |
 | 3    | =YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT= | The document is empty             |
 | 4    | =YAML_GLIB_PARSER_ERROR_UNKNOWN=        | An unknown error occurred         |
+| 5    | =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION= | The document's aliases expand past the parser's =max-alias-expansion= budget (since 1.0.2) |
 
 *Example:*
 
@@ -259,6 +261,8 @@ typedef enum {
 #+end_src
 
 The most nodes that writing a tree out (=yaml_generator_to_data()= and the writers built on it, =yaml_node_to_json_node()=, =yaml_node_to_json_node_full()=) may add by re-expanding shared subtrees, over and above the distinct nodes the tree holds. The parser keeps an alias as a second reference to the node its anchor names, so a few hundred bytes of nested aliases describe billions of nodes; the count is taken first, in one pass, and the write is refused past this budget. A tree with no shared nodes adds nothing and is never refused. =yaml_node_copy()= keeps the sharing and needs no budget. Since 1.0.1.
+
+Since 1.0.2 it is also the parser's default =max-alias-expansion=: a document past it fails to load with =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION=, so code that walks a parsed tree itself never sees one. See =yaml_parser_set_max_alias_expansion()=.
 
 *Example:*
 

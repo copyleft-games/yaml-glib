@@ -348,6 +348,12 @@ yaml_schema_set_max_string_length(
  *
  * Validates a node against the schema.
  *
+ * A collection is validated against a given schema once per call; one
+ * reached again through an alias, or a tree that contains itself, is not
+ * walked again, so nested aliases validate in time linear in the
+ * distinct nodes.  The error's path names the first reference that
+ * failed.
+ *
  * Returns: %TRUE if valid
  *
  * Since: 1.0

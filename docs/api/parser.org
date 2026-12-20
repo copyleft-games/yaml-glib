@@ -106,6 +106,36 @@ Sets whether to produce immutable documents.
 
 --------------
 
+** Alias Expansion Budget
+*** yaml_parser_set_max_alias_expansion
+#+begin_src C
+void yaml_parser_set_max_alias_expansion(YamlParser *parser, guint64 max_nodes);
+#+end_src
+
+Sets how far a document's aliases may expand before loading it fails. Also the =max-alias-expansion= property. Since 1.0.2.
+
+An alias is kept as a second reference to the node its anchor names, so a document stays small in memory however much it repeats. Anything that walks it, though, follows every reference: nine levels of nine aliases is about three hundred bytes that walk as 9^9 nodes. After converting each document the parser counts how many nodes following every alias would add over the distinct nodes it holds (one pass over the distinct nodes), and refuses the document past =max_nodes= with =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION=. The =error= signal is emitted, and the documents loaded before it are kept. A document without aliases adds nothing.
+
+On by default at =YAML_NODE_MAX_ALIAS_EXPANSION= (1000000). =0= is no limit.
+
+*Parameters:*
+
+| Name      | Type           | Description                                 |
+|-----------+----------------+---------------------------------------------|
+| parser    | =YamlParser *= | A parser                                    |
+| max_nodes | =guint64=      | Most nodes aliases may add, or 0 for no limit |
+
+--------------
+
+*** yaml_parser_get_max_alias_expansion
+#+begin_src C
+guint64 yaml_parser_get_max_alias_expansion(YamlParser *parser);
+#+end_src
+
+*Returns:* The most nodes aliases may add, or 0 for no limit. Since 1.0.2.
+
+--------------
+
 ** Synchronous Loading
 *** yaml_parser_load_from_file
 #+begin_src C

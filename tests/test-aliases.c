@@ -67,6 +67,8 @@ parse_root(const gchar *text)
     g_autoptr(YamlParser) parser = yaml_parser_new();
     g_autoptr(GError) error = NULL;
 
+    /* these tests are about what happens after a hostile load succeeds */
+    yaml_parser_set_max_alias_expansion(parser, 0);
     g_assert_true(yaml_parser_load_from_data(parser, text, -1, &error));
     g_assert_no_error(error);
 
@@ -254,6 +256,142 @@ test_under_budget_expands(void)
     g_assert_cmpuint(json_array_get_length(top), ==, 4);
 }
 
+/*
+ * Equality, hashing and schema validation follow references too, and
+ * without memoising them a bomb costs exponential time rather than
+ * memory (VENTURE #835).  Each runs in a subprocess with a deadline, so
+ * a regression is a failure, not a test that runs for hours: width 9
+ * nested 12 deep is 9^12 visits the old way and a few dozen now.
+ */
+#define BOMB_LEVELS (12)
+#define BOMB_WIDTH (9)
+#define BOMB_DEADLINE (10 * G_USEC_PER_SEC)
+
+static void
+test_equal_memoised(void)
+{
+    g_autofree gchar *text = NULL;
+    g_autofree gchar *other_text = NULL;
+    g_autoptr(YamlNode) a = NULL;
+    g_autoptr(YamlNode) b = NULL;
+    g_autoptr(YamlNode) c = NULL;
+
+    if (!g_test_subprocess())
+    {
+        g_test_trap_subprocess(NULL, BOMB_DEADLINE, 0);
+        g_test_trap_assert_passed();
+        return;
+    }
+
+    text = laughs_document(BOMB_LEVELS, BOMB_WIDTH);
+    a = parse_root(text);
+    b = parse_root(text);
+    g_assert_true(a != b);
+    g_assert_true(yaml_node_equal(a, b));
+    g_assert_true(yaml_mapping_equal(yaml_node_get_mapping(a),
+                                     yaml_node_get_mapping(b)));
+
+    /* still a comparison: one leaf differs, under every alias */
+    other_text = g_strdup(text);
+    *strchr(other_text, 'x') = 'y';
+    c = parse_root(other_text);
+    g_assert_false(yaml_node_equal(a, c));
+    g_assert_false(yaml_sequence_equal(
+        yaml_mapping_get_sequence_member(yaml_node_get_mapping(a), "l11"),
+        yaml_mapping_get_sequence_member(yaml_node_get_mapping(c), "l11")));
+}
+
+static void
+test_hash_memoised(void)
+{
+    g_autofree gchar *text = NULL;
+    g_autoptr(YamlNode) a = NULL;
+    g_autoptr(YamlNode) b = NULL;
+    YamlSequence *top;
+
+    if (!g_test_subprocess())
+    {
+        g_test_trap_subprocess(NULL, BOMB_DEADLINE, 0);
+        g_test_trap_assert_passed();
+        return;
+    }
+
+    text = laughs_document(BOMB_LEVELS, BOMB_WIDTH);
+    a = parse_root(text);
+    b = parse_root(text);
+    top = yaml_mapping_get_sequence_member(yaml_node_get_mapping(a), "l11");
+
+    /* equal trees hash alike, through either entry point */
+    g_assert_cmpuint(yaml_node_hash(a), ==, yaml_node_hash(b));
+    g_assert_cmpuint(yaml_sequence_hash(top), ==, yaml_sequence_hash(
+        yaml_mapping_get_sequence_member(yaml_node_get_mapping(b), "l11")));
+}
+
+static void
+test_schema_memoised(void)
+{
+    g_autofree gchar *text = NULL;
+    g_autoptr(YamlNode) root = NULL;
+    g_autoptr(GPtrArray) schemas = NULL;
+    g_autoptr(GError) error = NULL;
+    YamlSchema *schema;
+    YamlNode *top;
+    guint level;
+
+    if (!g_test_subprocess())
+    {
+        g_test_trap_subprocess(NULL, BOMB_DEADLINE, 0);
+        g_test_trap_assert_passed();
+        return;
+    }
+
+    text = laughs_document(BOMB_LEVELS, BOMB_WIDTH);
+    root = parse_root(text);
+    top = yaml_mapping_get_member(yaml_node_get_mapping(root), "l11");
+
+    /* one schema per level: a sequence of the level below */
+    schemas = g_ptr_array_new_with_free_func(g_object_unref);
+    schema = yaml_schema_new_for_sequence();
+    yaml_schema_set_element_type(schema, YAML_NODE_SCALAR);
+    g_ptr_array_add(schemas, schema);
+    for (level = 1; level < BOMB_LEVELS; level++)
+    {
+        schema = yaml_schema_new_for_sequence();
+        yaml_schema_set_element_type(schema, YAML_NODE_SEQUENCE);
+        yaml_schema_set_element_schema(
+            schema, g_ptr_array_index(schemas, level - 1));
+        g_ptr_array_add(schemas, schema);
+    }
+
+    g_assert_true(yaml_schema_validate(schema, top, &error));
+    g_assert_no_error(error);
+
+    /* and a failure deep under every alias is still found, with a path */
+    yaml_schema_set_max_length(g_ptr_array_index(schemas, 0), 2);
+    g_assert_false(yaml_schema_validate(schema, top, &error));
+    g_assert_error(error, YAML_SCHEMA_ERROR,
+                   YAML_SCHEMA_ERROR_CONSTRAINT_VIOLATION);
+    g_assert_nonnull(strstr(error->message, "$[0][0]"));
+}
+
+/* two different trees that each contain themselves compare and hash */
+static void
+test_equal_hash_cycles(void)
+{
+    g_autoptr(YamlNode) a = yaml_node_new_sequence(NULL);
+    g_autoptr(YamlNode) b = yaml_node_new_sequence(NULL);
+
+    yaml_sequence_add_element(yaml_node_get_sequence(a), a);
+    yaml_sequence_add_element(yaml_node_get_sequence(b), b);
+
+    g_assert_true(yaml_node_equal(a, b));
+    g_assert_cmpuint(yaml_node_hash(a), ==, yaml_node_hash(b));
+
+    /* break both cycles, or neither tree is ever freed */
+    yaml_sequence_remove_element(yaml_node_get_sequence(a), 0);
+    yaml_sequence_remove_element(yaml_node_get_sequence(b), 0);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -272,6 +410,10 @@ main(int argc, char *argv[])
                     test_ordinary_aliases_expand);
     g_test_add_func("/aliases/under-budget-expands",
                     test_under_budget_expands);
+    g_test_add_func("/aliases/equal-memoised", test_equal_memoised);
+    g_test_add_func("/aliases/hash-memoised", test_hash_memoised);
+    g_test_add_func("/aliases/schema-memoised", test_schema_memoised);
+    g_test_add_func("/aliases/equal-hash-cycles", test_equal_hash_cycles);
 
     return g_test_run();
 }

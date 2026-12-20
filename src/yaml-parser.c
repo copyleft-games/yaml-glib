@@ -22,6 +22,7 @@ typedef struct
     GPtrArray   *documents;
     gboolean     immutable;
     gboolean     capture_comments;
+    guint64      max_alias_expansion;
     guint        current_line;
     guint        current_column;
 } YamlParserPrivate;
@@ -31,6 +32,7 @@ G_DEFINE_TYPE_WITH_PRIVATE(YamlParser, yaml_parser, G_TYPE_OBJECT)
 enum {
     PROP_0,
     PROP_IMMUTABLE,
+    PROP_MAX_ALIAS_EXPANSION,
     N_PROPS
 };
 
@@ -75,6 +77,10 @@ yaml_parser_get_property(
             g_value_set_boolean(value, priv->immutable);
             break;
 
+        case PROP_MAX_ALIAS_EXPANSION:
+            g_value_set_uint64(value, priv->max_alias_expansion);
+            break;
+
         default:
             G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
             break;
@@ -96,6 +102,10 @@ yaml_parser_set_property(
     {
         case PROP_IMMUTABLE:
             priv->immutable = g_value_get_boolean(value);
+            break;
+
+        case PROP_MAX_ALIAS_EXPANSION:
+            priv->max_alias_expansion = g_value_get_uint64(value);
             break;
 
         default:
@@ -128,6 +138,26 @@ yaml_parser_class_init(YamlParserClass *klass)
                              G_PARAM_READWRITE |
                              G_PARAM_CONSTRUCT |
                              G_PARAM_STATIC_STRINGS);
+
+    /**
+     * YamlParser:max-alias-expansion:
+     *
+     * The most nodes a document's aliases may add when followed, over and
+     * above the distinct nodes it holds; 0 means no limit.  A document
+     * past it fails to load with %YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION.
+     * Defaults to %YAML_NODE_MAX_ALIAS_EXPANSION.
+     *
+     * Since: 1.0.2
+     */
+    properties[PROP_MAX_ALIAS_EXPANSION] =
+        g_param_spec_uint64("max-alias-expansion",
+                            "Max alias expansion",
+                            "Most nodes aliases may add; 0 for no limit",
+                            0, G_MAXUINT64,
+                            YAML_NODE_MAX_ALIAS_EXPANSION,
+                            G_PARAM_READWRITE |
+                            G_PARAM_CONSTRUCT |
+                            G_PARAM_STATIC_STRINGS);
 
     g_object_class_install_properties(object_class, N_PROPS, properties);
 
@@ -222,6 +252,7 @@ yaml_parser_init(YamlParser *self)
     priv->documents = g_ptr_array_new_with_free_func(g_object_unref);
     priv->immutable = FALSE;
     priv->capture_comments = FALSE;
+    priv->max_alias_expansion = YAML_NODE_MAX_ALIAS_EXPANSION;
     priv->current_line = 0;
     priv->current_column = 0;
 }
@@ -707,6 +738,49 @@ yaml_parser_parse_internal(
 
         root_node = convert_yaml_node(&doc, root, anchors, comments, -1);
 
+        /*
+         * Converting kept every alias as a shared node, so this document
+         * is small in memory however far it expands -- but anything that
+         * walks it afterwards, in this library or in the caller's code,
+         * follows each reference.  Nine levels of nine aliases is 306
+         * bytes and 9^9 nodes, so refuse it here, where the caller is
+         * already expecting an error (VENTURE #835).  Linear in the
+         * distinct nodes; a document without aliases adds nothing.
+         */
+        if (root_node != NULL && priv->max_alias_expansion > 0)
+        {
+            guint64 expanded;
+            guint64 distinct;
+
+            /* a parsed tree has no cycles: the conversion refuses them */
+            yaml_node_count_expansion(root_node, &expanded, &distinct);
+            if (expanded - distinct > priv->max_alias_expansion)
+            {
+                GError *expansion_error;
+
+                expansion_error = g_error_new(
+                    YAML_GLIB_PARSER_ERROR,
+                    YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION,
+                    "Aliases expand %" G_GUINT64_FORMAT " distinct nodes "
+                    "into %s%" G_GUINT64_FORMAT "; at most %"
+                    G_GUINT64_FORMAT " repeats are allowed",
+                    distinct,
+                    expanded == G_MAXUINT64 ? "over " : "",
+                    expanded,
+                    priv->max_alias_expansion);
+
+                g_signal_emit(self, signals[SIGNAL_ERROR], 0,
+                              expansion_error);
+                g_propagate_error(error, expansion_error);
+                success = FALSE;
+
+                g_clear_pointer(&header, g_ptr_array_unref);
+                yaml_node_unref(root_node);
+                yaml_document_delete(&doc);
+                break;
+            }
+        }
+
         if (header != NULL)
         {
             if (root_node != NULL)
@@ -1163,6 +1237,36 @@ yaml_parser_set_capture_comments(YamlParser *parser, gboolean capture)
 
     priv = yaml_parser_get_instance_private(parser);
     priv->capture_comments = capture;
+}
+
+void
+yaml_parser_set_max_alias_expansion(
+    YamlParser *parser,
+    guint64     max_nodes
+)
+{
+    YamlParserPrivate *priv;
+
+    g_return_if_fail(YAML_IS_PARSER(parser));
+
+    priv = yaml_parser_get_instance_private(parser);
+    if (priv->max_alias_expansion == max_nodes)
+        return;
+
+    priv->max_alias_expansion = max_nodes;
+    g_object_notify_by_pspec(G_OBJECT(parser),
+                             properties[PROP_MAX_ALIAS_EXPANSION]);
+}
+
+guint64
+yaml_parser_get_max_alias_expansion(YamlParser *parser)
+{
+    YamlParserPrivate *priv;
+
+    g_return_val_if_fail(YAML_IS_PARSER(parser), 0);
+
+    priv = yaml_parser_get_instance_private(parser);
+    return priv->max_alias_expansion;
 }
 
 gboolean

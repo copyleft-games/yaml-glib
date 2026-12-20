@@ -142,6 +142,67 @@ yaml_node_check_expansion(
     GError   **error
 );
 
+/*
+ * Internal: count what a walk following every reference would visit
+ * under @node (@expanded) and how many distinct nodes it holds
+ * (@distinct).  Returns FALSE when the tree refers back to itself.
+ */
+gboolean
+yaml_node_count_expansion(
+    YamlNode *node,
+    guint64  *expanded,
+    guint64  *distinct
+);
+
+/*
+ * Internal: a set of (a, b) pointer pairs.  _add() returns FALSE when the
+ * pair was already present.  Shared by the memoised equality walks and
+ * schema validation, which all answer the same question once per pair.
+ */
+GHashTable *
+yaml_ptr_pair_set_new(void);
+
+gboolean
+yaml_ptr_pair_set_add(
+    GHashTable    *set,
+    gconstpointer  a,
+    gconstpointer  b
+);
+
+/* Internal: the memoised walks behind the public equal and hash. */
+gboolean
+yaml_node_equal_memo(
+    YamlNode   *na,
+    YamlNode   *nb,
+    GHashTable *pairs
+);
+
+gboolean
+yaml_mapping_equal_memo(
+    YamlMapping *ma,
+    YamlMapping *mb,
+    GHashTable  *pairs
+);
+
+gboolean
+yaml_sequence_equal_memo(
+    YamlSequence *sa,
+    YamlSequence *sb,
+    GHashTable   *pairs
+);
+
+guint
+yaml_node_hash_memo(
+    YamlNode   *node,
+    GHashTable *hashes
+);
+
+guint
+yaml_sequence_hash_memo(
+    YamlSequence *sequence,
+    GHashTable   *hashes
+);
+
 G_END_DECLS
 
 #endif /* __YAML_PRIVATE_H__ */

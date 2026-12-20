@@ -433,7 +433,27 @@ yaml_sequence_foreach_element(
 guint
 yaml_sequence_hash(gconstpointer key)
 {
-    YamlSequence *sequence = (YamlSequence *)key;
+    GHashTable *hashes;
+    guint hash;
+
+    if (key == NULL)
+        return 0;
+
+    hashes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                   NULL, g_free);
+    hash = yaml_sequence_hash_memo((YamlSequence *)key, hashes);
+    g_hash_table_destroy(hashes);
+
+    return hash;
+}
+
+/* see yaml_node_hash_memo(): @hashes is shared by the whole hash */
+guint
+yaml_sequence_hash_memo(
+    YamlSequence *sequence,
+    GHashTable   *hashes
+)
+{
     guint hash = 0;
     guint i;
 
@@ -446,7 +466,7 @@ yaml_sequence_hash(gconstpointer key)
     for (i = 0; i < sequence->elements->len && i < 5; i++)
     {
         YamlNode *node = g_ptr_array_index(sequence->elements, i);
-        hash ^= yaml_node_hash(node);
+        hash ^= yaml_node_hash_memo(node, hashes);
     }
 
     return hash;
@@ -458,8 +478,28 @@ yaml_sequence_equal(
     gconstpointer b
 )
 {
-    YamlSequence *sa = (YamlSequence *)a;
-    YamlSequence *sb = (YamlSequence *)b;
+    GHashTable *pairs;
+    gboolean equal;
+
+    if (a == b)
+        return TRUE;
+
+    pairs = yaml_ptr_pair_set_new();
+    equal = yaml_sequence_equal_memo((YamlSequence *)a, (YamlSequence *)b,
+                                     pairs);
+    g_hash_table_destroy(pairs);
+
+    return equal;
+}
+
+/* see yaml_node_equal_memo(): @pairs is shared by the whole comparison */
+gboolean
+yaml_sequence_equal_memo(
+    YamlSequence *sa,
+    YamlSequence *sb,
+    GHashTable   *pairs
+)
+{
     guint i;
 
     if (sa == sb)
@@ -476,7 +516,7 @@ yaml_sequence_equal(
         YamlNode *node_a = g_ptr_array_index(sa->elements, i);
         YamlNode *node_b = g_ptr_array_index(sb->elements, i);
 
-        if (!yaml_node_equal(node_a, node_b))
+        if (!yaml_node_equal_memo(node_a, node_b, pairs))
             return FALSE;
     }
 

@@ -550,8 +550,28 @@ yaml_mapping_equal(
     gconstpointer b
 )
 {
-    YamlMapping *ma = (YamlMapping *)a;
-    YamlMapping *mb = (YamlMapping *)b;
+    GHashTable *pairs;
+    gboolean equal;
+
+    if (a == b)
+        return TRUE;
+
+    pairs = yaml_ptr_pair_set_new();
+    equal = yaml_mapping_equal_memo((YamlMapping *)a, (YamlMapping *)b,
+                                    pairs);
+    g_hash_table_destroy(pairs);
+
+    return equal;
+}
+
+/* see yaml_node_equal_memo(): @pairs is shared by the whole comparison */
+gboolean
+yaml_mapping_equal_memo(
+    YamlMapping *ma,
+    YamlMapping *mb,
+    GHashTable  *pairs
+)
+{
     guint i;
 
     if (ma == mb)
@@ -569,7 +589,7 @@ yaml_mapping_equal(
         YamlNode *node_a = g_hash_table_lookup(ma->members, key);
         YamlNode *node_b = g_hash_table_lookup(mb->members, key);
 
-        if (!yaml_node_equal(node_a, node_b))
+        if (!yaml_node_equal_memo(node_a, node_b, pairs))
             return FALSE;
     }
 

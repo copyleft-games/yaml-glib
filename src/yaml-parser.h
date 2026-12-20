@@ -461,6 +461,44 @@ yaml_parser_set_capture_comments(YamlParser *parser,
 gboolean
 yaml_parser_get_capture_comments(YamlParser *parser);
 
+/**
+ * yaml_parser_set_max_alias_expansion:
+ * @parser: a #YamlParser
+ * @max_nodes: the most nodes aliases may add, or 0 for no limit
+ *
+ * Sets how far a document's aliases may expand before loading it fails.
+ *
+ * An alias is kept as a second reference to the node its anchor names,
+ * so a document stays small in memory however much it repeats -- but
+ * anything that walks it follows every reference, and nine levels of
+ * nine aliases is about three hundred bytes that walk as 9^9 nodes.  The
+ * parser counts, per document, how many nodes following every alias
+ * would add over the distinct nodes it holds, and refuses the document
+ * past @max_nodes with %YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION.  The
+ * count is one pass over the distinct nodes; a document without aliases
+ * adds nothing.
+ *
+ * On by default, at %YAML_NODE_MAX_ALIAS_EXPANSION.
+ *
+ * Since: 1.0.2
+ */
+void
+yaml_parser_set_max_alias_expansion(
+    YamlParser *parser,
+    guint64     max_nodes
+);
+
+/**
+ * yaml_parser_get_max_alias_expansion:
+ * @parser: a #YamlParser
+ *
+ * Returns: the most nodes aliases may add, or 0 for no limit
+ *
+ * Since: 1.0.2
+ */
+guint64
+yaml_parser_get_max_alias_expansion(YamlParser *parser);
+
 G_END_DECLS
 
 #endif /* __YAML_PARSER_H__ */

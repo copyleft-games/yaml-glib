@@ -26,8 +26,11 @@ G_BEGIN_DECLS
  * expand into 9^9 of them, from a document of about three hundred bytes,
  * the first time anything writes the tree out as text or JSON.  The
  * generator and yaml_node_to_json_node_full() count the expansion first
- * and refuse past this budget with %YAML_GENERATOR_ERROR_EXPANSION.  A
- * tree without shared subtrees adds nothing and is never refused.
+ * and refuse past this budget with %YAML_GENERATOR_ERROR_EXPANSION, and
+ * since 1.0.2 the parser refuses such a document when it is loaded, with
+ * %YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION (see
+ * yaml_parser_set_max_alias_expansion()).  A tree without shared
+ * subtrees adds nothing and is never refused.
  *
  * Since: 1.0.1
  */
@@ -128,6 +131,9 @@ typedef enum {
  * @YAML_GLIB_PARSER_ERROR_SCANNER: A scanner error occurred
  * @YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT: The document is empty
  * @YAML_GLIB_PARSER_ERROR_UNKNOWN: An unknown error occurred
+ * @YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION: The document's aliases would
+ *   expand past the parser's #YamlParser:max-alias-expansion budget.
+ *   Since: 1.0.2
  *
  * Error codes for the %YAML_GLIB_PARSER_ERROR domain.
  *
@@ -138,7 +144,8 @@ typedef enum {
     YAML_GLIB_PARSER_ERROR_PARSE,
     YAML_GLIB_PARSER_ERROR_SCANNER,
     YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT,
-    YAML_GLIB_PARSER_ERROR_UNKNOWN
+    YAML_GLIB_PARSER_ERROR_UNKNOWN,
+    YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION
 } YamlGlibParserError;
 
 /**

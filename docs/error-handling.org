@@ -51,6 +51,9 @@ Errors from =YamlParser= operations.
 | 2    | =YAML_GLIB_PARSER_ERROR_SCANNER=        | Lexical scanning error       |
 | 3    | =YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT= | Document is empty            |
 | 4    | =YAML_GLIB_PARSER_ERROR_UNKNOWN=        | Unknown error                |
+| 5    | =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION= | Aliases expand past the parser's budget |
+
+=YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION= is on by default: a document whose aliases, followed, would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes (a "billion laughs") fails to load. Raise or disable it with =yaml_parser_set_max_alias_expansion()=.
 
 *** YAML_GENERATOR_ERROR
 Errors from =YamlGenerator= operations.

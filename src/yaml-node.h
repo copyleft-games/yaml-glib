@@ -812,7 +812,9 @@ yaml_node_get_parent(YamlNode *node);
  * yaml_node_hash:
  * @key: (type YamlNode): a #YamlNode
  *
- * Computes a hash value for the node.
+ * Computes a hash value for the node. A node the tree shares is hashed
+ * once per call, so nested aliases hash in time linear in the distinct
+ * nodes; a sequence that contains itself contributes 0 where it recurs.
  *
  * Returns: a hash value
  *
@@ -827,6 +829,12 @@ yaml_node_hash(gconstpointer key);
  * @b: (type YamlNode): another #YamlNode
  *
  * Checks if two nodes have equal content.
+ *
+ * Each pair of collections is compared once per call: a pair met again,
+ * through an alias or a tree that contains itself, is taken as equal,
+ * since the first comparison of it is still deciding and any difference
+ * it finds makes the whole call return %FALSE.  Nested aliases compare
+ * in time proportional to the distinct nodes, not to their expansion.
  *
  * Returns: %TRUE if the nodes are equal
  *

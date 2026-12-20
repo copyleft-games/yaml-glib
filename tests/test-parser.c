@@ -559,6 +559,8 @@ test_parser_self_referential_alias(void)
  * six seconds -- a billion laughs, from a parser used on config files.
  *
  * Asserted by completing at all, since the exponential version does not.
+ * The expansion budget is off here: this is about the conversion, and
+ * the budget would refuse the document before anything else is seen.
  */
 static void
 test_parser_repeated_alias_is_converted_once(void)
@@ -567,6 +569,8 @@ test_parser_repeated_alias_is_converted_once(void)
     g_autoptr(GError) error = NULL;
     g_autoptr(GString) yaml = g_string_new("l0: &a0 x\n");
     guint level;
+
+    yaml_parser_set_max_alias_expansion(parser, 0);
 
     for (level = 1; level < 9; level++)
     {
@@ -585,6 +589,107 @@ test_parser_repeated_alias_is_converted_once(void)
                                              &error));
     g_assert_no_error(error);
     g_assert_nonnull(yaml_parser_get_document(parser, 0));
+}
+
+/*
+ * laughs: @levels anchored levels, each @width aliases to the one below.
+ */
+static gchar *
+laughs(
+    guint levels,
+    guint width
+)
+{
+    GString *yaml = g_string_new("l0: &a0 x\n");
+    guint level;
+    guint ref;
+
+    for (level = 1; level < levels; level++)
+    {
+        g_string_append_printf(yaml, "l%u: &a%u [", level, level);
+        for (ref = 0; ref < width; ref++)
+            g_string_append_printf(yaml, "%s*a%u", ref > 0 ? ", " : "",
+                                   level - 1);
+        g_string_append(yaml, "]\n");
+    }
+
+    return g_string_free(yaml, FALSE);
+}
+
+static void
+on_budget_error(
+    YamlParser *parser,
+    GError     *error,
+    gpointer    user_data
+)
+{
+    gint *code = (gint *)user_data;
+
+    *code = error->code;
+}
+
+/*
+ * A document whose aliases expand past the budget fails to load, by
+ * default (VENTURE #835).  The tree would be small -- the conversion
+ * shares -- but every caller that walks it, clawtilla's fleet-pack import
+ * among them, follows each reference: 9^9 nodes from about 300 bytes.
+ */
+static void
+test_parser_alias_budget_refuses_by_default(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *yaml = laughs(10, 9);
+    gint signalled = -1;
+
+    g_assert_cmpuint(yaml_parser_get_max_alias_expansion(parser), ==,
+                     YAML_NODE_MAX_ALIAS_EXPANSION);
+    g_signal_connect(parser, "error", G_CALLBACK(on_budget_error),
+                     &signalled);
+
+    g_assert_false(yaml_parser_load_from_data(parser, yaml, -1, &error));
+    g_assert_error(error, YAML_GLIB_PARSER_ERROR,
+                   YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION);
+    g_assert_cmpint(signalled, ==, YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION);
+    g_assert_cmpuint(yaml_parser_get_n_documents(parser), ==, 0);
+}
+
+/* the budget counts only what aliases add, and can be set or switched off */
+static void
+test_parser_alias_budget_is_configurable(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    /* root, x, l1 = [x, x, x] and l2 = [l1, l1, l1]: 4 distinct nodes
+     * that a full walk visits 19 times, so aliases add 15 */
+    g_autofree gchar *yaml = laughs(3, 3);
+    guint64 from_property = 0;
+
+    /* ordinary use of aliases loads under the default */
+    g_assert_true(yaml_parser_load_from_data(parser, yaml, -1, &error));
+    g_assert_no_error(error);
+
+    yaml_parser_reset(parser);
+    yaml_parser_set_max_alias_expansion(parser, 5);
+    g_object_get(parser, "max-alias-expansion", &from_property, NULL);
+    g_assert_cmpuint(from_property, ==, 5);
+    g_assert_false(yaml_parser_load_from_data(parser, yaml, -1, &error));
+    g_assert_error(error, YAML_GLIB_PARSER_ERROR,
+                   YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION);
+    g_clear_error(&error);
+
+    /* a document with no aliases adds nothing, whatever the budget */
+    yaml_parser_reset(parser);
+    yaml_parser_set_max_alias_expansion(parser, 1);
+    g_assert_true(yaml_parser_load_from_data(parser,
+        "a: [1, 2, 3]\nb: {c: [4, 5]}\n", -1, &error));
+    g_assert_no_error(error);
+
+    /* 0 is no limit */
+    yaml_parser_reset(parser);
+    yaml_parser_set_max_alias_expansion(parser, 0);
+    g_assert_true(yaml_parser_load_from_data(parser, yaml, -1, &error));
+    g_assert_no_error(error);
 }
 
 /*
@@ -772,6 +877,10 @@ main(
                     test_parser_null_error_load_from_file);
     g_test_add_func("/parser/null_error/load_from_gfile",
                     test_parser_null_error_load_from_gfile);
+    g_test_add_func("/parser/alias-budget/refuses-by-default",
+                    test_parser_alias_budget_refuses_by_default);
+    g_test_add_func("/parser/alias-budget/configurable",
+                    test_parser_alias_budget_is_configurable);
     g_test_add_func("/parser/null_error/load_from_stream",
                     test_parser_null_error_load_from_stream);
     g_test_add_func("/parser/null_error/load_from_stream_async",

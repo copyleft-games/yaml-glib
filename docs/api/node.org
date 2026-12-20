@@ -953,6 +953,8 @@ guint yaml_node_hash(gconstpointer key);
 
 Computes a hash value for the node.
 
+A node the tree shares is hashed once per call, so a tree of nested aliases hashes in time linear in its distinct nodes; a sequence that contains itself contributes 0 where it recurs instead of recursing for ever. Since 1.0.2.
+
 *Parameters:*
 
 | Name | Type            | Description  |
@@ -969,6 +971,8 @@ gboolean yaml_node_equal(gconstpointer a, gconstpointer b);
 #+end_src
 
 Checks if two nodes have equal content.
+
+Each pair of collections is compared once per call: a pair met again (through an alias, or a tree that contains itself) is taken as equal, because the first comparison of that pair is still deciding and any difference it finds makes the whole call return =FALSE=. Two trees of nested aliases therefore compare in time proportional to their distinct nodes, not to their expansion. =yaml_mapping_equal()= and =yaml_sequence_equal()= work the same way. Since 1.0.2.
 
 *Parameters:*
 

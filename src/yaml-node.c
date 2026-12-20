@@ -592,26 +592,37 @@ expansion_size(
 }
 
 gboolean
-yaml_node_check_expansion(
-    YamlNode  *node,
-    GError   **error
+yaml_node_count_expansion(
+    YamlNode *node,
+    guint64  *expanded,
+    guint64  *distinct
 )
 {
     ExpansionWalk walk;
-    guint64 expanded;
-    guint64 distinct;
-
-    g_return_val_if_fail(node != NULL, FALSE);
 
     walk.sizes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                        NULL, g_free);
     walk.cycle = FALSE;
 
-    expanded = expansion_size(&walk, node);
-    distinct = g_hash_table_size(walk.sizes);
+    *expanded = expansion_size(&walk, node);
+    *distinct = g_hash_table_size(walk.sizes);
     g_hash_table_destroy(walk.sizes);
 
-    if (walk.cycle)
+    return !walk.cycle;
+}
+
+gboolean
+yaml_node_check_expansion(
+    YamlNode  *node,
+    GError   **error
+)
+{
+    guint64 expanded;
+    guint64 distinct;
+
+    g_return_val_if_fail(node != NULL, FALSE);
+
+    if (!yaml_node_count_expansion(node, &expanded, &distinct))
     {
         g_set_error(error, YAML_GENERATOR_ERROR,
                     YAML_GENERATOR_ERROR_EXPANSION,
@@ -1093,6 +1104,104 @@ yaml_node_get_parent(YamlNode *node)
 
 /* Equality and hashing */
 
+/*
+ * YamlPtrPair: one (a, b) pointer pair in a yaml_ptr_pair_set.
+ */
+typedef struct
+{
+    gconstpointer a;
+    gconstpointer b;
+} YamlPtrPair;
+
+static guint
+ptr_pair_hash(gconstpointer key)
+{
+    const YamlPtrPair *pair = key;
+
+    return g_direct_hash(pair->a) * 31u + g_direct_hash(pair->b);
+}
+
+static gboolean
+ptr_pair_equal(
+    gconstpointer x,
+    gconstpointer y
+)
+{
+    const YamlPtrPair *p = x;
+    const YamlPtrPair *q = y;
+
+    return p->a == q->a && p->b == q->b;
+}
+
+GHashTable *
+yaml_ptr_pair_set_new(void)
+{
+    return g_hash_table_new_full(ptr_pair_hash, ptr_pair_equal, g_free, NULL);
+}
+
+gboolean
+yaml_ptr_pair_set_add(
+    GHashTable    *set,
+    gconstpointer  a,
+    gconstpointer  b
+)
+{
+    YamlPtrPair probe;
+    YamlPtrPair *pair;
+
+    probe.a = a;
+    probe.b = b;
+    if (g_hash_table_contains(set, &probe))
+        return FALSE;
+
+    pair = g_new(YamlPtrPair, 1);
+    *pair = probe;
+    g_hash_table_add(set, pair);
+
+    return TRUE;
+}
+
+/*
+ * The hash of a node depends only on the node, so a node the tree shares
+ * is hashed once: yaml_sequence_hash() hashes its first five elements,
+ * and five aliases to the level below, nested twenty deep, was 5^20
+ * calls (VENTURE #835).  A node met again while its own hash is still
+ * being computed -- a cycle built by hand -- contributes 0 rather than
+ * recursing for ever.  @hashes maps a node to a heap guint, or to NULL
+ * while that node is in progress.
+ */
+guint
+yaml_node_hash_memo(
+    YamlNode   *node,
+    GHashTable *hashes
+)
+{
+    gpointer found;
+    guint hash;
+    guint *stored;
+
+    if (node == NULL)
+        return 0;
+
+    if (node->type != YAML_NODE_SEQUENCE)
+        return yaml_node_hash(node);
+
+    if (g_hash_table_lookup_extended(hashes, node, NULL, &found))
+        return found == NULL ? 0 : *(guint *)found;
+
+    g_hash_table_insert(hashes, node, NULL);
+
+    hash = g_direct_hash(GINT_TO_POINTER(node->type));
+    if (node->data.sequence != NULL)
+        hash ^= yaml_sequence_hash_memo(node->data.sequence, hashes);
+
+    stored = g_new(guint, 1);
+    *stored = hash;
+    g_hash_table_insert(hashes, node, stored);
+
+    return hash;
+}
+
 guint
 yaml_node_hash(gconstpointer key)
 {
@@ -1102,6 +1211,18 @@ yaml_node_hash(gconstpointer key)
     if (node == NULL)
         return 0;
 
+    if (node->type == YAML_NODE_SEQUENCE)
+    {
+        GHashTable *hashes;
+
+        hashes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                       NULL, g_free);
+        hash = yaml_node_hash_memo(node, hashes);
+        g_hash_table_destroy(hashes);
+
+        return hash;
+    }
+
     hash = g_direct_hash(GINT_TO_POINTER(node->type));
 
     switch (node->type)
@@ -1109,11 +1230,6 @@ yaml_node_hash(gconstpointer key)
         case YAML_NODE_MAPPING:
             if (node->data.mapping != NULL)
                 hash ^= yaml_mapping_hash(node->data.mapping);
-            break;
-
-        case YAML_NODE_SEQUENCE:
-            if (node->data.sequence != NULL)
-                hash ^= yaml_sequence_hash(node->data.sequence);
             break;
 
         case YAML_NODE_SCALAR:
@@ -1126,6 +1242,50 @@ yaml_node_hash(gconstpointer key)
     }
 
     return hash;
+}
+
+/*
+ * Two nodes compared once are compared: @pairs holds every (a, b) whose
+ * comparison has begun, and meeting one again answers TRUE.  That is
+ * sound because the first comparison is still deciding -- if it finds a
+ * difference, the whole yaml_node_equal() call returns FALSE through it
+ * -- and it is what keeps two documents of nine levels of nine aliases
+ * from 9^9 comparisons (VENTURE #835).  It also ends the recursion on
+ * trees that contain themselves.
+ */
+gboolean
+yaml_node_equal_memo(
+    YamlNode   *na,
+    YamlNode   *nb,
+    GHashTable *pairs
+)
+{
+    if (na == nb)
+        return TRUE;
+
+    if (na == NULL || nb == NULL)
+        return FALSE;
+
+    if (na->type != nb->type)
+        return FALSE;
+
+    switch (na->type)
+    {
+        case YAML_NODE_MAPPING:
+            if (!yaml_ptr_pair_set_add(pairs, na, nb))
+                return TRUE;
+            return yaml_mapping_equal_memo(na->data.mapping,
+                                           nb->data.mapping, pairs);
+
+        case YAML_NODE_SEQUENCE:
+            if (!yaml_ptr_pair_set_add(pairs, na, nb))
+                return TRUE;
+            return yaml_sequence_equal_memo(na->data.sequence,
+                                            nb->data.sequence, pairs);
+
+        default:
+            return yaml_node_equal(na, nb);
+    }
 }
 
 gboolean
@@ -1149,10 +1309,16 @@ yaml_node_equal(
     switch (na->type)
     {
         case YAML_NODE_MAPPING:
-            return yaml_mapping_equal(na->data.mapping, nb->data.mapping);
-
         case YAML_NODE_SEQUENCE:
-            return yaml_sequence_equal(na->data.sequence, nb->data.sequence);
+        {
+            GHashTable *pairs = yaml_ptr_pair_set_new();
+            gboolean equal;
+
+            equal = yaml_node_equal_memo(na, nb, pairs);
+            g_hash_table_destroy(pairs);
+
+            return equal;
+        }
 
         case YAML_NODE_SCALAR:
             return g_strcmp0(na->data.scalar.value, nb->data.scalar.value) == 0;

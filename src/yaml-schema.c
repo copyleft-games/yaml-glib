@@ -519,6 +519,15 @@ make_path_index(
  * Validates a scalar node against schema constraints.
  */
 static gboolean
+validate_node(
+    YamlSchema  *schema,
+    YamlNode    *node,
+    const gchar *path,
+    GHashTable  *validated,
+    GError     **error
+);
+
+static gboolean
 validate_scalar(
     YamlSchema  *schema,
     YamlNode    *node,
@@ -636,6 +645,7 @@ validate_sequence(
     YamlSchema  *schema,
     YamlNode    *node,
     const gchar *path,
+    GHashTable  *validated,
     GError     **error
 )
 {
@@ -693,10 +703,11 @@ validate_sequence(
         /* Validate with element schema if present */
         if (priv->element_schema != NULL)
         {
-            if (!yaml_schema_validate_with_path(
+            if (!validate_node(
                     priv->element_schema,
                     element,
                     element_path,
+                    validated,
                     error))
             {
                 g_free(element_path);
@@ -720,6 +731,7 @@ validate_mapping(
     YamlSchema  *schema,
     YamlNode    *node,
     const gchar *path,
+    GHashTable  *validated,
     GError     **error
 )
 {
@@ -808,10 +820,11 @@ validate_mapping(
             /* Validate with property schema if present */
             if (def->schema != NULL)
             {
-                if (!yaml_schema_validate_with_path(
+                if (!validate_node(
                         def->schema,
                         prop_node,
                         prop_path,
+                        validated,
                         error))
                 {
                     g_free(prop_path);
@@ -844,17 +857,54 @@ yaml_schema_validate_with_path(
     GError     **error
 )
 {
-    YamlSchemaPrivate *priv;
-    YamlNodeType node_type;
+    GHashTable *validated;
+    gboolean valid;
 
     g_return_val_if_fail(YAML_IS_SCHEMA(schema), FALSE);
     g_return_val_if_fail(node != NULL, FALSE);
 
+    if (path == NULL)
+        path = "$";
+
+    validated = yaml_ptr_pair_set_new();
+    valid = validate_node(schema, node, path, validated, error);
+    g_hash_table_destroy(validated);
+
+    return valid;
+}
+
+/*
+ * validate_node:
+ * @validated: every (schema, collection node) pair whose validation has
+ *   begun in this yaml_schema_validate() call
+ *
+ * The verdict depends only on the schema and the node, and the first
+ * failure ends the whole validation, so a pair met again is either valid
+ * or still being decided by a check that will report its own failure.
+ * Answering TRUE for it is what keeps a document of nine levels of nine
+ * aliases from 9^9 validations (VENTURE #835), and ends the recursion on
+ * a tree that contains itself.  The error names the path of the first
+ * reference that failed, as before.
+ */
+static gboolean
+validate_node(
+    YamlSchema  *schema,
+    YamlNode    *node,
+    const gchar *path,
+    GHashTable  *validated,
+    GError     **error
+)
+{
+    YamlSchemaPrivate *priv;
+    YamlNodeType node_type;
+
     priv = yaml_schema_get_instance_private(schema);
     node_type = yaml_node_get_node_type(node);
 
-    if (path == NULL)
-        path = "$";
+    if ((node_type == YAML_NODE_MAPPING || node_type == YAML_NODE_SEQUENCE) &&
+        node_type == priv->expected_type &&
+        !yaml_ptr_pair_set_add(validated, schema, node))
+        return TRUE;
 
     /* Check type match */
     if (node_type != priv->expected_type)
@@ -880,10 +930,10 @@ yaml_schema_validate_with_path(
     switch (node_type)
     {
         case YAML_NODE_MAPPING:
-            return validate_mapping(schema, node, path, error);
+            return validate_mapping(schema, node, path, validated, error);
 
         case YAML_NODE_SEQUENCE:
-            return validate_sequence(schema, node, path, error);
+            return validate_sequence(schema, node, path, validated, error);
 
         case YAML_NODE_SCALAR:
             return validate_scalar(schema, node, path, error);

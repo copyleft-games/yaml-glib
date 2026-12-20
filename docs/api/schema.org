@@ -266,6 +266,8 @@ gboolean yaml_schema_validate(
 
 Validates a node against the schema.
 
+A collection is validated against a given schema once per call: one reached again through an alias, or through a tree that contains itself, is not walked again, since the verdict depends only on the schema and the node and the first failure ends validation. A tree of nested aliases validates in time linear in its distinct nodes. The error's path names the first reference that failed. Since 1.0.2.
+
 *Parameters:*
 
 | Name   | Type                     | Description               |
