@@ -658,6 +658,20 @@ emit_node(
             if (value == NULL)
                 value = "";
 
+            /*
+             * libyaml picks a style from the text's syntax, never from
+             * what a reader will resolve it to, so a string spelling "",
+             * "~" or "null" went out bare and came back as null, and
+             * "true" or "5" as a boolean or a number (VENTURE #905).  A
+             * scalar with no style of its own is quoted when its text
+             * would resolve, as the comment-keeping writer already does;
+             * one written plain on purpose (yaml_node_new_int(), a parsed
+             * plain scalar) stays plain.
+             */
+            if (style == YAML_SCALAR_STYLE_ANY && tag == NULL &&
+                yaml_scalar_text_is_typed(value))
+                style = YAML_SCALAR_STYLE_SINGLE_QUOTED;
+
             yaml_scalar_event_initialize(
                 &event,
                 (yaml_char_t *)anchor,

@@ -252,7 +252,7 @@ Creates a new sequence node.
 YamlNode *yaml_node_new_string(const gchar *value);
 #+end_src
 
-Creates a new string scalar node.
+Creates a new string scalar node. Its text is resolved the way a plain scalar's is, so =yaml_node_new_string("true")= reads as a boolean and ="5"= as a number from =yaml_node_to_json_node()= and the typed getters; code that builds a boolean or number this way relies on that. The generator writes such text quoted, and =""=, ="~"= and ="null"= quoted too, so all of them read back as the string they spell. A JSON string converted by =yaml_node_from_json_node()= is not resolved.
 
 *Parameters:*
 
@@ -799,7 +799,7 @@ Sets the node to a boolean scalar.
 gboolean yaml_node_get_boolean(YamlNode *node);
 #+end_src
 
-Gets the boolean value of a scalar node.
+Gets the boolean value of a scalar node. A scalar kept as a string (a quoted scalar, a JSON string) still reads as the boolean its text spells (=true=, =yes=, =on=, =false=, =no=, =off=, in the cases the parser accepts), as =yaml_node_get_int()= and =yaml_node_get_double()= read the numbers theirs spell.
 
 *Parameters:*
 
@@ -1003,7 +1003,7 @@ GHashTable *table = g_hash_table_new_full(
 YamlNode *yaml_node_from_json_node(JsonNode *json_node);
 #+end_src
 
-Creates a =YamlNode= from a =JsonNode=. Performs a deep conversion.
+Creates a =YamlNode= from a =JsonNode=. Performs a deep conversion. A JSON string becomes a scalar that stays a string: =yaml_node_to_json_node()= gives back the string "yes", not =true=, and the generator quotes it.
 
 *Parameters:*
 

@@ -487,6 +487,78 @@ test_generator_get_root(void)
     g_assert_true(yaml_generator_get_root(generator) == node);
 }
 
+/*
+ * A string a plain scalar would resolve is written quoted, on both paths
+ * the generator has, and reads back as the same string (VENTURE #905).
+ * libyaml chose a style from syntax alone, so "", "~" and "null" went out
+ * bare and came back as null.  A value built typed stays plain and typed.
+ */
+static void
+test_generator_string_scalars_round_trip(void)
+{
+    static const gchar *const strings[] = {
+        "", "~", "null", "NULL", "true", "yes", "5", "0x10", "1.5", ".inf",
+        "plain", NULL
+    };
+    guint pass;
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        g_autoptr(YamlBuilder) builder = yaml_builder_new();
+        g_autoptr(YamlGenerator) generator = yaml_generator_new();
+        g_autoptr(YamlParser) parser = yaml_parser_new();
+        g_autoptr(GError) error = NULL;
+        g_autoptr(JsonNode) json = NULL;
+        g_autofree gchar *text = NULL;
+        YamlMapping *mapping;
+        JsonObject *object;
+        guint i;
+
+        yaml_builder_begin_mapping(builder);
+        for (i = 0; strings[i] != NULL; i++)
+        {
+            g_autofree gchar *key = g_strdup_printf("s%u", i);
+
+            yaml_builder_set_member_name(builder, key);
+            yaml_builder_add_string_value(builder, strings[i]);
+        }
+        yaml_builder_set_member_name(builder, "int");
+        yaml_builder_add_int_value(builder, 5);
+        yaml_builder_set_member_name(builder, "bool");
+        yaml_builder_add_boolean_value(builder, TRUE);
+        yaml_builder_end_mapping(builder);
+
+        /* pass 0 is libyaml's emitter, pass 1 the comment-keeping writer */
+        yaml_generator_set_root(generator, yaml_builder_get_root(builder));
+        yaml_generator_set_emit_comments(generator, pass == 1);
+        text = yaml_generator_to_data(generator, NULL, &error);
+        g_assert_no_error(error);
+        g_assert_nonnull(strstr(text, "int: 5\n"));
+        g_assert_nonnull(strstr(text, "bool: true\n"));
+
+        g_assert_true(yaml_parser_load_from_data(parser, text, -1, &error));
+        g_assert_no_error(error);
+        mapping = yaml_node_get_mapping(yaml_parser_get_root(parser));
+        json = yaml_node_to_json_node(yaml_parser_get_root(parser));
+        object = json_node_get_object(json);
+
+        for (i = 0; strings[i] != NULL; i++)
+        {
+            g_autofree gchar *key = g_strdup_printf("s%u", i);
+            YamlNode *member = yaml_mapping_get_member(mapping, key);
+
+            g_assert_cmpint(yaml_node_get_node_type(member), ==,
+                            YAML_NODE_SCALAR);
+            g_assert_cmpstr(yaml_node_get_string(member), ==, strings[i]);
+            g_assert_cmpstr(json_object_get_string_member(object, key), ==,
+                            strings[i]);
+        }
+
+        g_assert_cmpint(json_object_get_int_member(object, "int"), ==, 5);
+        g_assert_true(json_object_get_boolean_member(object, "bool"));
+    }
+}
+
 int
 main(
     int   argc,
@@ -514,6 +586,8 @@ main(
     g_test_add_func("/generator/explicit_markers",
                     test_generator_explicit_markers);
     g_test_add_func("/generator/get_root", test_generator_get_root);
+    g_test_add_func("/generator/string-scalars-round-trip",
+                    test_generator_string_scalars_round_trip);
 
     /* Integration tests */
     g_test_add_func("/integration/roundtrip", test_roundtrip);

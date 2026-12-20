@@ -12,6 +12,8 @@ G_DECLARE_DERIVABLE_TYPE(YamlGenerator, yaml_generator, YAML, GENERATOR, GObject
 
 =YamlGenerator= wraps libyaml's emitter to produce YAML output from =YamlNode= or =YamlDocument= objects.
 
+A scalar with no style of its own (=YAML_SCALAR_STYLE_ANY=, as =yaml_node_new_string()= and the builder's string values make) is written single-quoted when a plain scalar of the same text would be read as null, a boolean or a number: =''=, ='~'=, ='null'=, ='true'=, ='5'=. Otherwise "", "~" and "null" came back as null. A scalar built typed (=yaml_node_new_int()=, =yaml_node_new_boolean()=) or parsed plain stays plain. The comment-keeping writer (=yaml_generator_set_emit_comments()=) has always done the same.
+
 ** Construction
 *** yaml_generator_new
 #+begin_src C

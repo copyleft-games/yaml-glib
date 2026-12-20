@@ -453,9 +453,7 @@ convert_yaml_node(
              */
             if (scalar_value == NULL ||
                 (ynode->data.scalar.style == YAML_PLAIN_SCALAR_STYLE &&
-                 (scalar_value[0] == '\0' ||
-                  g_strcmp0(scalar_value, "~") == 0 ||
-                  g_ascii_strcasecmp(scalar_value, "null") == 0)))
+                 yaml_scalar_text_reads_as_null(scalar_value)))
             {
                 yaml_node_init_null(node);
 
@@ -481,6 +479,18 @@ convert_yaml_node(
             else
             {
                 yaml_node_init_string(node, scalar_value);
+
+                /*
+                 * Only a plain scalar is resolved, as only a plain one can
+                 * be null: a quoted or block scalar is the string it
+                 * spells.  Resolving 'yes' and '0x10' made a string the
+                 * generator had quoted on purpose come back from
+                 * yaml_node_to_json_node() as true and 16 (VENTURE #905).
+                 * The typed getters still read the text, so a quoted
+                 * "42" is 42 to yaml_node_get_int().
+                 */
+                if (ynode->data.scalar.style != YAML_PLAIN_SCALAR_STYLE)
+                    yaml_node_mark_string_internal(node);
             }
 
             /*

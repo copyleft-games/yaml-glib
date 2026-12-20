@@ -173,6 +173,7 @@ json_to_document(void)
 
 *** Notes on Conversion
 - *YAML anchors/aliases* are resolved during conversion
+- *Only a plain scalar is resolved.* A quoted or block scalar (='yes'=, ="42"=, =|= ...) converts to a JSON string; the typed getters still read the value its text spells. A JSON string converted to YAML stays a string, and the generator writes it quoted when its text would otherwise resolve, so it survives a round trip through text.
 - *Non-finite floats* (=.inf=, =-.inf=, =.nan=) have no JSON spelling, so they convert to their YAML text as a JSON string. A plain =nan=, =inf= or =Infinity= is not a float in YAML 1.2 at all, and converts as the string it spells.
 - *YAML tags* are not preserved in JSON (JSON has no tag concept)
 - *YAML comments* are not preserved (neither format preserves comments in the tree)

@@ -258,6 +258,39 @@ yaml_node_parse_scalar_internal(YamlNode *node)
     }
 }
 
+gboolean
+yaml_scalar_text_reads_as_null(const gchar *text)
+{
+    return text == NULL || text[0] == '\0' || g_str_equal(text, "~") ||
+           g_ascii_strcasecmp(text, "null") == 0;
+}
+
+gboolean
+yaml_scalar_text_is_typed(const gchar *text)
+{
+    gboolean boolean_value;
+    gint64 int_value;
+    gdouble double_value;
+
+    return yaml_scalar_text_reads_as_null(text) ||
+           parse_plain_boolean(text, &boolean_value) ||
+           parse_core_int(text, &int_value) ||
+           parse_core_float(text, &double_value);
+}
+
+void
+yaml_node_mark_string_internal(YamlNode *node)
+{
+    g_return_if_fail(node != NULL);
+
+    if (node->type != YAML_NODE_SCALAR)
+        return;
+
+    node->data.scalar.has_int = FALSE;
+    node->data.scalar.has_double = FALSE;
+    node->data.scalar.has_boolean = FALSE;
+}
+
 YamlNode *
 yaml_node_alloc(void)
 {
@@ -1116,6 +1149,19 @@ yaml_node_get_boolean(YamlNode *node)
     if (node->data.scalar.has_boolean)
         return node->data.scalar.boolean_value;
 
+    /*
+     * A scalar kept as a string (a JSON string, an explicit !!str) still
+     * reads as the boolean it spells, as yaml_node_get_int() and
+     * yaml_node_get_double() read the number theirs spells.
+     */
+    if (node->data.scalar.value != NULL)
+    {
+        gboolean parsed;
+
+        if (parse_plain_boolean(node->data.scalar.value, &parsed))
+            return parsed;
+    }
+
     return FALSE;
 }
 
@@ -1514,7 +1560,14 @@ yaml_node_from_json_node(JsonNode *json_node)
 
             if (value_type == G_TYPE_STRING)
             {
+                /*
+                 * A JSON string is a string: resolving its text made the
+                 * string "yes" come back from yaml_node_to_json_node() as
+                 * true and "0x10" as 16 (VENTURE #905).  The generator
+                 * quotes such text, so it is written as a string too.
+                 */
                 yaml_node_init_string(node, json_node_get_string(json_node));
+                yaml_node_mark_string_internal(node);
             }
             else if (value_type == G_TYPE_INT64)
             {

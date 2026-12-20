@@ -398,6 +398,63 @@ test_yaml_to_json_non_finite(void)
     g_assert_cmpstr(json_node_get_string(built_json), ==, "-.inf");
 }
 
+/*
+ * A JSON string stays a string, and a quoted YAML scalar is the string it
+ * spells, while the typed getters still read what the text says
+ * (VENTURE #905).  "yes" came back from JSON as true and "0x10" as 16.
+ */
+static void
+test_json_strings_stay_strings(void)
+{
+    g_autoptr(JsonNode) input = json_from_string(
+        "[\"yes\",\"0x10\",\"true\",\"\",\"null\",7,false]", NULL);
+    g_autoptr(YamlNode) yaml = yaml_node_from_json_node(input);
+    g_autoptr(JsonNode) back = yaml_node_to_json_node(yaml);
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    g_autoptr(JsonNode) parsed_json = NULL;
+    g_autofree gchar *text = NULL;
+    YamlSequence *sequence;
+    YamlMapping *mapping;
+    JsonObject *object;
+
+    text = json_to_string(back, FALSE);
+    g_assert_cmpstr(text, ==,
+                    "[\"yes\",\"0x10\",\"true\",\"\",\"null\",7,false]");
+
+    /* the getters read what the text spells */
+    sequence = yaml_node_get_sequence(yaml);
+    g_assert_true(yaml_node_get_boolean(yaml_sequence_get_element(sequence,
+                                                                  0)));
+    g_assert_cmpint(yaml_node_get_int(yaml_sequence_get_element(sequence, 1)),
+                    ==, 16);
+
+    g_assert_true(yaml_parser_load_from_data(parser,
+        "single: 'yes'\n"
+        "double: \"42\"\n"
+        "block: |-\n"
+        "  true\n"
+        "plain_bool: yes\n"
+        "plain_int: 42\n",
+        -1, &error));
+    g_assert_no_error(error);
+    parsed_json = yaml_node_to_json_node(yaml_parser_get_root(parser));
+    object = json_node_get_object(parsed_json);
+    g_assert_cmpstr(json_object_get_string_member(object, "single"), ==,
+                    "yes");
+    g_assert_cmpstr(json_object_get_string_member(object, "double"), ==,
+                    "42");
+    g_assert_cmpstr(json_object_get_string_member(object, "block"), ==,
+                    "true");
+    g_assert_true(json_object_get_boolean_member(object, "plain_bool"));
+    g_assert_cmpint(json_object_get_int_member(object, "plain_int"), ==, 42);
+
+    mapping = yaml_node_get_mapping(yaml_parser_get_root(parser));
+    g_assert_true(yaml_mapping_get_boolean_member(mapping, "single"));
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "double"), ==, 42);
+    g_assert_true(yaml_mapping_get_boolean_member(mapping, "block"));
+}
+
 int
 main(
     int   argc,
@@ -419,6 +476,8 @@ main(
     g_test_add_func("/json/json_to_yaml/null", test_json_to_yaml_null);
     g_test_add_func("/json/json_to_yaml/object", test_json_to_yaml_object);
     g_test_add_func("/json/json_to_yaml/array", test_json_to_yaml_array);
+    g_test_add_func("/json/json_to_yaml/strings-stay-strings",
+                    test_json_strings_stay_strings);
 
     /* Integration tests */
     g_test_add_func("/json/nested_conversion", test_nested_conversion);

@@ -123,6 +123,28 @@ void
 yaml_node_parse_scalar_internal(YamlNode *node);
 
 /*
+ * Whether a plain scalar spelling @text is read as null: "", "~" and
+ * "null" in any case.  The parser and the generator both ask this, so
+ * what one reads as null the other never writes bare.
+ */
+gboolean
+yaml_scalar_text_reads_as_null(const gchar *text);
+
+/*
+ * Whether a plain scalar spelling @text is read as anything but a
+ * string: null, a boolean, an integer or a float.
+ */
+gboolean
+yaml_scalar_text_is_typed(const gchar *text);
+
+/*
+ * Drops the type a scalar's text was resolved to, so @node is the
+ * string it spells wherever a type is reported (yaml_node_to_json_node()).
+ */
+void
+yaml_node_mark_string_internal(YamlNode *node);
+
+/*
  * Internal helper to set parent on child nodes.
  */
 void

@@ -237,7 +237,11 @@ yaml_node_new_sequence(YamlSequence *sequence);
  * yaml_node_new_string:
  * @value: the string value
  *
- * Creates a new string scalar node.
+ * Creates a new string scalar node. The text is resolved as a plain
+ * scalar's is, so "true" reads as a boolean and "5" as a number from
+ * yaml_node_to_json_node() and the typed getters. The generator writes
+ * such text, and "", "~" and "null", quoted, so it reads back as the
+ * string it spells.
  *
  * Returns: (transfer full): a new #YamlNode
  *
@@ -681,7 +685,8 @@ yaml_node_set_boolean(
  * yaml_node_get_boolean:
  * @node: a #YamlNode
  *
- * Gets the boolean value of a scalar @node.
+ * Gets the boolean value of a scalar @node. A scalar kept as a string
+ * (quoted, or a JSON string) reads as the boolean its text spells.
  *
  * Returns: the boolean value, or %FALSE if not a boolean
  *
@@ -855,7 +860,8 @@ yaml_node_equal(
  * @json_node: a #JsonNode
  *
  * Creates a #YamlNode from a #JsonNode.
- * This performs a deep conversion of the JSON structure.
+ * This performs a deep conversion of the JSON structure. A JSON string
+ * stays a string: its text is not resolved to a boolean or a number.
  *
  * Returns: (transfer full): a new #YamlNode
  *
