@@ -620,7 +620,9 @@ yaml_node_set_int(
  *
  * Gets the integer value of a scalar @node. Integers follow the YAML 1.2
  * core schema: decimal with an optional sign, `0x` hexadecimal and `0o`
- * octal, within the range of #gint64.
+ * octal, within the range of #gint64. The whole scalar must be the
+ * number: `3x` is not 3, and a value outside #gint64 is not clamped to
+ * its limit.
  *
  * Returns: the integer value, or 0 if not an integer
  *
@@ -648,7 +650,8 @@ yaml_node_set_double(
  * yaml_node_get_double:
  * @node: a #YamlNode
  *
- * Gets the double value of a scalar @node.
+ * Gets the double value of a scalar @node. The whole scalar must be the
+ * number: `3.5x` is not 3.5.
  *
  * Returns: the double value, or 0.0 if not a number
  *

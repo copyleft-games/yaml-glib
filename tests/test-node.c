@@ -329,6 +329,48 @@ test_node_copy(void)
     g_assert_cmpint(yaml_mapping_get_int_member(copy_mapping, "key2"), ==, 99);
 }
 
+/*
+ * The whole scalar is the number or it is not one (VENTURE #834): a
+ * strtoll fallback read "3x" as 3 and clamped an overflowing decimal to
+ * G_MAXINT64; strtod read "3.5x" as 3.5.  A quoted number is a string
+ * that still reads as its number.
+ */
+static void
+test_node_strict_numbers(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    YamlMapping *mapping;
+
+    g_assert_true(yaml_parser_load_from_data(parser,
+        "trailing: 3x\n"
+        "huge: 99999999999999999999\n"
+        "huge_negative: -99999999999999999999\n"
+        "quoted: \"42\"\n"
+        "quoted_trailing: \"42x\"\n"
+        "double_trailing: 3.5x\n"
+        "quoted_double: \"2.5\"\n",
+        -1, &error));
+    g_assert_no_error(error);
+    mapping = yaml_node_get_mapping(yaml_parser_get_root(parser));
+
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "trailing"), ==, 0);
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "huge"), ==, 0);
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "huge_negative"),
+                    ==, 0);
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "quoted"), ==, 42);
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "quoted_trailing"),
+                    ==, 0);
+
+    g_assert_cmpfloat(yaml_mapping_get_double_member(mapping,
+                                                     "double_trailing"),
+                      ==, 0.0);
+    g_assert_cmpfloat(yaml_mapping_get_double_member(mapping, "trailing"),
+                      ==, 0.0);
+    g_assert_cmpfloat_with_epsilon(
+        yaml_mapping_get_double_member(mapping, "quoted_double"), 2.5, 1e-9);
+}
+
 /* Verify equality checks for nodes of same and different types/values */
 static void
 test_node_equal(void)
@@ -952,6 +994,7 @@ main(
     /* Node edge cases */
     g_test_add_func("/node/is_null", test_node_is_null);
     g_test_add_func("/node/copy", test_node_copy);
+    g_test_add_func("/node/strict-numbers", test_node_strict_numbers);
     g_test_add_func("/node/equal", test_node_equal);
     g_test_add_func("/node/hash", test_node_hash);
     g_test_add_func("/node/setters", test_node_setters);

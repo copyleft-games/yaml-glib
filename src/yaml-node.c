@@ -897,9 +897,14 @@ yaml_node_get_int(YamlNode *node)
     {
         gint64 parsed;
 
+        /*
+         * The whole scalar or nothing: a strtoll fallback read "3x" as 3
+         * and saturated an overflowing decimal to G_MAXINT64, so a typo
+         * in a limit became a working value and a huge one became the
+         * largest (VENTURE #834).
+         */
         if (parse_core_int(node->data.scalar.value, &parsed))
             return parsed;
-        return g_ascii_strtoll(node->data.scalar.value, NULL, 10);
     }
 
     return 0;
@@ -934,8 +939,17 @@ yaml_node_get_double(YamlNode *node)
     if (node->data.scalar.has_double)
         return node->data.scalar.double_value;
 
+    /* the whole scalar or nothing, as for yaml_node_get_int() */
     if (node->data.scalar.value != NULL)
-        return g_ascii_strtod(node->data.scalar.value, NULL);
+    {
+        const gchar *value = node->data.scalar.value;
+        gchar *end = NULL;
+        gdouble parsed;
+
+        parsed = g_ascii_strtod(value, &end);
+        if (end != value && *end == '\0')
+            return parsed;
+    }
 
     return 0.0;
 }
