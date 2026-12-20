@@ -294,6 +294,13 @@ yaml_generator_get_explicit_end(YamlGenerator *generator);
  *
  * Generates YAML as a string.
  *
+ * A node the tree reaches more than once (an alias, as the parser keeps
+ * it) is written out in full at every reference.  A tree whose sharing
+ * would expand past %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers
+ * back to itself, fails with %YAML_GENERATOR_ERROR_EXPANSION before
+ * anything is written; the file, stream and #GFile writers all go through
+ * this function and fail the same way.
+ *
  * Returns: (transfer full) (nullable): the generated YAML string,
  *          or %NULL on error. Free with g_free().
  *

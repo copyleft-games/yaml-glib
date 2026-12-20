@@ -347,6 +347,13 @@ yaml_node_unref(YamlNode *node);
  *
  * Creates a deep copy of @node.
  *
+ * A node that @node's tree reaches more than once -- the parser makes an
+ * alias a second reference to the node its anchor names -- is copied
+ * once and shared in the copy the same way, so the copy is the size of
+ * the original rather than the size of its expansion.  A change made
+ * through one reference in the copy is seen through the others, exactly
+ * as in the original.  Nothing outside @node's tree is shared.
+ *
  * Returns: (transfer full): a new #YamlNode with copied content
  *
  * Since: 1.0
@@ -851,12 +858,42 @@ yaml_node_from_json_node(JsonNode *json_node);
  * Creates a #JsonNode from a #YamlNode.
  * This performs a deep conversion to JSON.
  *
- * Returns: (transfer full): a new #JsonNode
+ * JSON has no aliases, so a node the tree shares is written out at every
+ * reference.  A tree whose sharing would expand past
+ * %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers back to itself, is
+ * refused: this logs a warning and returns %NULL.  Use
+ * yaml_node_to_json_node_full() to be told why instead.
+ *
+ * Returns: (transfer full) (nullable): a new #JsonNode, or %NULL when the
+ *   expansion was refused
  *
  * Since: 1.0
  */
 JsonNode *
 yaml_node_to_json_node(YamlNode *node);
+
+/**
+ * yaml_node_to_json_node_full:
+ * @node: a #YamlNode
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a #JsonNode from a #YamlNode, as yaml_node_to_json_node()
+ * does, but reports a refused expansion as an error: a tree whose shared
+ * subtrees (aliases) would expand past %YAML_NODE_MAX_ALIAS_EXPANSION
+ * nodes, or that refers back to itself, fails with
+ * %YAML_GENERATOR_ERROR_EXPANSION before anything is built.  The count
+ * is taken first and costs one pass over the distinct nodes.
+ *
+ * Returns: (transfer full) (nullable): a new #JsonNode, or %NULL with
+ *   @error set
+ *
+ * Since: 1.0.1
+ */
+JsonNode *
+yaml_node_to_json_node_full(
+    YamlNode  *node,
+    GError   **error
+);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(YamlNode, yaml_node_unref)
 

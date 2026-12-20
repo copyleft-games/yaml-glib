@@ -353,14 +353,36 @@ yaml_node_unref(YamlNode *node)
     }
 }
 
-YamlNode *
-yaml_node_copy(YamlNode *node)
+/*
+ * copy_node:
+ * @node: the node to copy
+ * @copies: source node -> its copy, for this one yaml_node_copy() call
+ *
+ * A node reached twice is copied once and shared, as it was in @node's
+ * tree.  The parser makes an alias a second reference to the node it
+ * names, so copying every reference separately turned nine levels of
+ * nine aliases -- a 306-byte document -- into 9^9 nodes, and copying an
+ * imported fleet pack ran clawtilla out of memory (VENTURE #746).  The
+ * copy is registered before its children are copied, so a tree built by
+ * hand that refers back to itself is copied as the same cycle rather than
+ * recursing until the stack runs out.
+ *
+ * Returns: (transfer full): the copy
+ */
+static YamlNode *
+copy_node(
+    YamlNode   *node,
+    GHashTable *copies
+)
 {
     YamlNode *copy;
 
-    g_return_val_if_fail(node != NULL, NULL);
+    copy = g_hash_table_lookup(copies, node);
+    if (copy != NULL)
+        return yaml_node_ref(copy);
 
     copy = yaml_node_alloc();
+    g_hash_table_insert(copies, node, copy);
     copy->type = node->type;
     copy->tag = g_strdup(node->tag);
     copy->anchor = g_strdup(node->anchor);
@@ -414,7 +436,7 @@ yaml_node_copy(YamlNode *node)
                 {
                     const gchar *key = l->data;
                     YamlNode *value = yaml_mapping_get_member(node->data.mapping, key);
-                    YamlNode *value_copy = yaml_node_copy(value);
+                    YamlNode *value_copy = copy_node(value, copies);
                     yaml_mapping_set_member(copy->data.mapping, key, value_copy);
                     yaml_node_unref(value_copy);
                 }
@@ -433,7 +455,7 @@ yaml_node_copy(YamlNode *node)
                 for (i = 0; i < len; i++)
                 {
                     YamlNode *elem = yaml_sequence_get_element(node->data.sequence, i);
-                    YamlNode *elem_copy = yaml_node_copy(elem);
+                    YamlNode *elem_copy = copy_node(elem, copies);
                     yaml_sequence_add_element(copy->data.sequence, elem_copy);
                     yaml_node_unref(elem_copy);
                 }
@@ -457,6 +479,163 @@ yaml_node_copy(YamlNode *node)
     }
 
     return copy;
+}
+
+YamlNode *
+yaml_node_copy(YamlNode *node)
+{
+    GHashTable *copies;
+    YamlNode *copy;
+
+    g_return_val_if_fail(node != NULL, NULL);
+
+    /* borrowed on both sides: each copy is owned by its parent's copy */
+    copies = g_hash_table_new(g_direct_hash, g_direct_equal);
+    copy = copy_node(node, copies);
+    g_hash_table_destroy(copies);
+
+    return copy;
+}
+
+/*
+ * ExpansionWalk:
+ *
+ * One yaml_node_check_expansion() pass.  @sizes maps each node seen to
+ * its expanded size (a heap guint64), or to NULL while its children are
+ * still being counted -- reaching a NULL entry again is a cycle.
+ */
+typedef struct
+{
+    GHashTable *sizes;
+    gboolean    cycle;
+} ExpansionWalk;
+
+static guint64
+expansion_add(
+    guint64 a,
+    guint64 b
+)
+{
+    return (a > G_MAXUINT64 - b) ? G_MAXUINT64 : a + b;
+}
+
+/*
+ * expansion_size:
+ *
+ * How many nodes a walk that follows every reference separately would
+ * visit under @node, counting each distinct node's subtree once and
+ * reusing the count at every further reference, so the pass itself is
+ * linear in the distinct nodes however much they are shared.  Saturates
+ * at G_MAXUINT64 rather than wrapping.
+ */
+static guint64
+expansion_size(
+    ExpansionWalk *walk,
+    YamlNode      *node
+)
+{
+    gpointer found;
+    guint64 size;
+    guint64 *stored;
+    guint i;
+    guint n;
+
+    if (g_hash_table_lookup_extended(walk->sizes, node, NULL, &found))
+    {
+        if (found == NULL)
+        {
+            walk->cycle = TRUE;
+            return G_MAXUINT64;
+        }
+        return *(guint64 *)found;
+    }
+
+    g_hash_table_insert(walk->sizes, node, NULL);
+    size = 1;
+
+    switch (node->type)
+    {
+        case YAML_NODE_MAPPING:
+            n = yaml_mapping_get_size(node->data.mapping);
+            for (i = 0; i < n && !walk->cycle; i++)
+            {
+                YamlNode *value = yaml_mapping_get_value(node->data.mapping, i);
+
+                if (value != NULL)
+                    size = expansion_add(size, expansion_size(walk, value));
+            }
+            break;
+
+        case YAML_NODE_SEQUENCE:
+            n = yaml_sequence_get_length(node->data.sequence);
+            for (i = 0; i < n && !walk->cycle; i++)
+            {
+                YamlNode *element =
+                    yaml_sequence_get_element(node->data.sequence, i);
+
+                if (element != NULL)
+                    size = expansion_add(size, expansion_size(walk, element));
+            }
+            break;
+
+        case YAML_NODE_SCALAR:
+        case YAML_NODE_NULL:
+        default:
+            break;
+    }
+
+    stored = g_new(guint64, 1);
+    *stored = size;
+    g_hash_table_insert(walk->sizes, node, stored);
+
+    return size;
+}
+
+gboolean
+yaml_node_check_expansion(
+    YamlNode  *node,
+    GError   **error
+)
+{
+    ExpansionWalk walk;
+    guint64 expanded;
+    guint64 distinct;
+
+    g_return_val_if_fail(node != NULL, FALSE);
+
+    walk.sizes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                       NULL, g_free);
+    walk.cycle = FALSE;
+
+    expanded = expansion_size(&walk, node);
+    distinct = g_hash_table_size(walk.sizes);
+    g_hash_table_destroy(walk.sizes);
+
+    if (walk.cycle)
+    {
+        g_set_error(error, YAML_GENERATOR_ERROR,
+                    YAML_GENERATOR_ERROR_EXPANSION,
+                    "The node tree refers back to itself and cannot be "
+                    "written out in full");
+        return FALSE;
+    }
+
+    /* only what sharing adds is limited: a plain tree is its own size */
+    if (expanded - distinct > YAML_NODE_MAX_ALIAS_EXPANSION)
+    {
+        g_set_error(error, YAML_GENERATOR_ERROR,
+                    YAML_GENERATOR_ERROR_EXPANSION,
+                    "Aliases expand %" G_GUINT64_FORMAT " distinct nodes "
+                    "into %s%" G_GUINT64_FORMAT " when written out; at most "
+                    "%d repeats are allowed",
+                    distinct,
+                    expanded == G_MAXUINT64 ? "over " : "",
+                    expanded,
+                    YAML_NODE_MAX_ALIAS_EXPANSION);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 YamlNodeType
@@ -1063,12 +1242,17 @@ yaml_node_from_json_node(JsonNode *json_node)
     return node;
 }
 
-JsonNode *
-yaml_node_to_json_node(YamlNode *node)
+/*
+ * to_json_node:
+ *
+ * The conversion itself.  JSON has no aliases, so every reference to a
+ * shared node becomes a copy of it here; callers bound that first with
+ * yaml_node_check_expansion().
+ */
+static JsonNode *
+to_json_node(YamlNode *node)
 {
     JsonNode *json_node;
-
-    g_return_val_if_fail(node != NULL, NULL);
 
     switch (node->type)
     {
@@ -1084,7 +1268,7 @@ yaml_node_to_json_node(YamlNode *node)
             {
                 const gchar *name = l->data;
                 YamlNode *child = yaml_mapping_get_member(node->data.mapping, name);
-                JsonNode *json_child = yaml_node_to_json_node(child);
+                JsonNode *json_child = to_json_node(child);
 
                 json_object_set_member(object, name, json_child);
             }
@@ -1105,7 +1289,7 @@ yaml_node_to_json_node(YamlNode *node)
             for (i = 0; i < len; i++)
             {
                 YamlNode *child = yaml_sequence_get_element(node->data.sequence, i);
-                JsonNode *json_child = yaml_node_to_json_node(child);
+                JsonNode *json_child = to_json_node(child);
 
                 json_array_add_element(array, json_child);
             }
@@ -1143,6 +1327,36 @@ yaml_node_to_json_node(YamlNode *node)
             json_node = json_node_new(JSON_NODE_NULL);
             break;
     }
+
+    return json_node;
+}
+
+JsonNode *
+yaml_node_to_json_node_full(
+    YamlNode  *node,
+    GError   **error
+)
+{
+    g_return_val_if_fail(node != NULL, NULL);
+    g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+
+    if (!yaml_node_check_expansion(node, error))
+        return NULL;
+
+    return to_json_node(node);
+}
+
+JsonNode *
+yaml_node_to_json_node(YamlNode *node)
+{
+    g_autoptr(GError) error = NULL;
+    JsonNode *json_node;
+
+    g_return_val_if_fail(node != NULL, NULL);
+
+    json_node = yaml_node_to_json_node_full(node, &error);
+    if (json_node == NULL)
+        g_warning("yaml_node_to_json_node: %s", error->message);
 
     return json_node;
 }

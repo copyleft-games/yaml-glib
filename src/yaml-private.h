@@ -131,6 +131,17 @@ yaml_node_set_parent_internal(
     YamlNode *parent
 );
 
+/*
+ * Internal: refuse a tree whose shared subtrees would expand past
+ * YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers back to itself,
+ * before anything walks it in full.  Linear in the distinct nodes.
+ */
+gboolean
+yaml_node_check_expansion(
+    YamlNode  *node,
+    GError   **error
+);
+
 G_END_DECLS
 
 #endif /* __YAML_PRIVATE_H__ */

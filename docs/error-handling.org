@@ -64,6 +64,9 @@ Errors from =YamlGenerator= operations.
 | 0    | =YAML_GENERATOR_ERROR_EMIT=         | YAML emitter error        |
 | 1    | =YAML_GENERATOR_ERROR_INVALID_NODE= | Node structure is invalid |
 | 2    | =YAML_GENERATOR_ERROR_IO=           | I/O error during output   |
+| 3    | =YAML_GENERATOR_ERROR_EXPANSION=    | Aliases expand past =YAML_NODE_MAX_ALIAS_EXPANSION=, or the tree contains itself |
+
+=YAML_GENERATOR_ERROR_EXPANSION= is also what =yaml_node_to_json_node_full()= reports: a document of nested aliases (a "billion laughs") is small to parse and to copy, and is refused with this error, rather than exhausting memory, the moment anything writes it out as YAML or JSON.
 
 *** YAML_SCHEMA_ERROR
 Errors from =YamlSchema= validation.

@@ -278,7 +278,7 @@ Creates a =YamlDocument= from a =JsonNode=.
 JsonNode *yaml_document_to_json_node(YamlDocument *document);
 #+end_src
 
-Converts the document to a =JsonNode=.
+Converts the document to a =JsonNode=, through =yaml_node_to_json_node()=: a root whose aliases would expand past =YAML_NODE_MAX_ALIAS_EXPANSION= nodes is refused with a warning and =NULL=. Call =yaml_node_to_json_node_full()= on =yaml_document_get_root()= to get the reason.
 
 *Parameters:*
 

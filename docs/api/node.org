@@ -400,6 +400,8 @@ YamlNode *yaml_node_copy(YamlNode *node);
 
 Creates a deep copy of the node.
 
+A node the tree reaches more than once -- the parser keeps an alias as a second reference to the node its anchor names -- is copied once and shared in the copy the same way. The copy is therefore the size of the original, not the size of its expansion: nine levels of nine aliases, about three hundred bytes of YAML, used to copy into 9^9 nodes. A change made through one reference in the copy is seen through the others, exactly as in the original; nothing outside the copied tree is shared. A tree built by hand that contains itself is copied as the same cycle.
+
 *Parameters:*
 
 | Name | Type         | Description |
@@ -1026,13 +1028,41 @@ JsonNode *yaml_node_to_json_node(YamlNode *node);
 
 Creates a =JsonNode= from a =YamlNode=. Performs a deep conversion.
 
+JSON has no aliases, so a node the tree shares is written out at every reference. A tree whose sharing would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes, or that contains itself, is refused: this logs a warning and returns =NULL=. Use =yaml_node_to_json_node_full()= to get the reason as a =GError=.
+
 *Parameters:*
 
 | Name | Type         | Description |
 |------+--------------+-------------|
 | node | =YamlNode *= | A YAML node |
 
-*Returns:* =(transfer full)= A new =JsonNode=.
+*Returns:* =(transfer full) (nullable)= A new =JsonNode=, or =NULL= when the expansion was refused.
+
+--------------
+
+*** yaml_node_to_json_node_full
+#+begin_src C
+JsonNode *yaml_node_to_json_node_full(YamlNode *node, GError **error);
+#+end_src
+
+As =yaml_node_to_json_node()=, but a refused expansion is an error: =YAML_GENERATOR_ERROR_EXPANSION= when shared subtrees would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes, or when the tree contains itself. The expansion is counted before anything is built, in one pass over the distinct nodes. Since 1.0.1.
+
+*Parameters:*
+
+| Name  | Type                     | Description               |
+|-------+--------------------------+---------------------------|
+| node  | =YamlNode *=             | A YAML node               |
+| error | =GError **= =(nullable)= | Return location for error |
+
+*Returns:* =(transfer full) (nullable)= A new =JsonNode=, or =NULL= with =error= set.
+
+#+begin_src C
+g_autoptr(GError) error = NULL;
+g_autoptr(JsonNode) json = yaml_node_to_json_node_full(root, &error);
+
+if (json == NULL)
+    g_printerr("Cannot convert: %s\n", error->message);
+#+end_src
 
 --------------
 

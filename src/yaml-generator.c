@@ -785,6 +785,15 @@ yaml_generator_to_data(
     }
 
     /*
+     * Both paths below follow every reference separately, so a tree whose
+     * aliases share one subtree nine deep, nine times each, would be
+     * written out 9^9 times: count first, refuse past the budget
+     * (VENTURE #746).
+     */
+    if (!yaml_node_check_expansion(root, error))
+        return NULL;
+
+    /*
      * Comments take the other path.  libyaml's emitter has no notion of
      * them and no way to interleave raw text without corrupting the column
      * tracking it uses for indentation, so a comment-preserving write goes

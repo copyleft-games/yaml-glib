@@ -15,6 +15,24 @@
 
 G_BEGIN_DECLS
 
+/**
+ * YAML_NODE_MAX_ALIAS_EXPANSION:
+ *
+ * The most nodes that writing a tree out may add by re-expanding shared
+ * subtrees, over and above the nodes the tree actually holds.
+ *
+ * The parser keeps an alias as a second reference to the node it names,
+ * so nine levels of nine aliases parse into a few dozen nodes -- and
+ * expand into 9^9 of them, from a document of about three hundred bytes,
+ * the first time anything writes the tree out as text or JSON.  The
+ * generator and yaml_node_to_json_node_full() count the expansion first
+ * and refuse past this budget with %YAML_GENERATOR_ERROR_EXPANSION.  A
+ * tree without shared subtrees adds nothing and is never refused.
+ *
+ * Since: 1.0.1
+ */
+#define YAML_NODE_MAX_ALIAS_EXPANSION (1000000)
+
 /*
  * Forward declarations for all yaml-glib types.
  * These allow headers to reference each other without circular includes.
@@ -128,6 +146,9 @@ typedef enum {
  * @YAML_GENERATOR_ERROR_EMIT: An emitter error occurred
  * @YAML_GENERATOR_ERROR_INVALID_NODE: The node structure is invalid
  * @YAML_GENERATOR_ERROR_IO: An I/O error occurred
+ * @YAML_GENERATOR_ERROR_EXPANSION: Writing the tree out would re-expand
+ *   shared subtrees (aliases) past %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or
+ *   the tree refers back to itself. Since: 1.0.1
  *
  * Error codes for the %YAML_GENERATOR_ERROR domain.
  *
@@ -136,7 +157,8 @@ typedef enum {
 typedef enum {
     YAML_GENERATOR_ERROR_EMIT,
     YAML_GENERATOR_ERROR_INVALID_NODE,
-    YAML_GENERATOR_ERROR_IO
+    YAML_GENERATOR_ERROR_IO,
+    YAML_GENERATOR_ERROR_EXPANSION
 } YamlGeneratorError;
 
 /**

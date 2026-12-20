@@ -241,7 +241,8 @@ GQuark yaml_generator_error_quark(void);
 typedef enum {
     YAML_GENERATOR_ERROR_EMIT,
     YAML_GENERATOR_ERROR_INVALID_NODE,
-    YAML_GENERATOR_ERROR_IO
+    YAML_GENERATOR_ERROR_IO,
+    YAML_GENERATOR_ERROR_EXPANSION
 } YamlGeneratorError;
 #+end_src
 
@@ -250,6 +251,14 @@ typedef enum {
 | 0    | =YAML_GENERATOR_ERROR_EMIT=         | A YAML emitter error occurred       |
 | 1    | =YAML_GENERATOR_ERROR_INVALID_NODE= | The node structure is invalid       |
 | 2    | =YAML_GENERATOR_ERROR_IO=           | An I/O error occurred during output |
+| 3    | =YAML_GENERATOR_ERROR_EXPANSION=    | Aliases would expand past =YAML_NODE_MAX_ALIAS_EXPANSION= nodes, or the tree contains itself (since 1.0.1) |
+
+*** YAML_NODE_MAX_ALIAS_EXPANSION
+#+begin_src C
+#define YAML_NODE_MAX_ALIAS_EXPANSION (1000000)
+#+end_src
+
+The most nodes that writing a tree out (=yaml_generator_to_data()= and the writers built on it, =yaml_node_to_json_node()=, =yaml_node_to_json_node_full()=) may add by re-expanding shared subtrees, over and above the distinct nodes the tree holds. The parser keeps an alias as a second reference to the node its anchor names, so a few hundred bytes of nested aliases describe billions of nodes; the count is taken first, in one pass, and the write is refused past this budget. A tree with no shared nodes adds nothing and is never refused. =yaml_node_copy()= keeps the sharing and needs no budget. Since 1.0.1.
 
 *Example:*
 
