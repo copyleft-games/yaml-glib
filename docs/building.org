@@ -74,7 +74,7 @@ make
 
 This builds (in =build/release/=):
 
-- =libyaml-glib-1.0.so.1.0.1= - Shared library
+- =libyaml-glib-1.0.so.1.0.2= - Shared library
 - =libyaml-glib-1.0.so.1= - Soname symlink
 - =libyaml-glib-1.0.so= - Development symlink
 - =libyaml-glib-1.0.a= - Static library
@@ -223,7 +223,7 @@ yaml-glib uses standard library versioning:
 
 The shared library is versioned as:
 
-- =libyaml-glib-1.0.so.1.0.1= - Real name with full version
+- =libyaml-glib-1.0.so.1.0.2= - Real name with full version
 - =libyaml-glib-1.0.so.1= - Soname (for runtime linking)
 - =libyaml-glib-1.0.so= - Linker name (for development)
 
