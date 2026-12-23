@@ -36,6 +36,25 @@ G_BEGIN_DECLS
  */
 #define YAML_NODE_MAX_ALIAS_EXPANSION (1000000)
 
+/**
+ * YAML_NODE_MAX_DEPTH:
+ *
+ * The most levels of mappings and sequences a tree may nest, the root
+ * collection being the first.  Aliases count: a node is as deep as the
+ * longest path that reaches it.
+ *
+ * Everything that walks a tree -- conversion, writing, comparing, freeing
+ * -- recurses once per level, on whatever thread the caller is on, so the
+ * depth of a document must not decide how much stack is needed.  The
+ * parser refuses a deeper document with %YAML_GLIB_PARSER_ERROR_DEPTH,
+ * and the generator and yaml_node_to_json_node_full() refuse a deeper
+ * tree with %YAML_GENERATOR_ERROR_DEPTH, so nothing is written that could
+ * not be read back.  The limit fits a thread stack of 256 KiB.
+ *
+ * Since: 1.0.4
+ */
+#define YAML_NODE_MAX_DEPTH (256)
+
 /*
  * Forward declarations for all yaml-glib types.
  * These allow headers to reference each other without circular includes.
@@ -134,6 +153,8 @@ typedef enum {
  * @YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION: The document's aliases would
  *   expand past the parser's #YamlParser:max-alias-expansion budget.
  *   Since: 1.0.2
+ * @YAML_GLIB_PARSER_ERROR_DEPTH: The document nests deeper than
+ *   %YAML_NODE_MAX_DEPTH levels. Since: 1.0.4
  *
  * Error codes for the %YAML_GLIB_PARSER_ERROR domain.
  *
@@ -145,7 +166,8 @@ typedef enum {
     YAML_GLIB_PARSER_ERROR_SCANNER,
     YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT,
     YAML_GLIB_PARSER_ERROR_UNKNOWN,
-    YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION
+    YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION,
+    YAML_GLIB_PARSER_ERROR_DEPTH
 } YamlGlibParserError;
 
 /**
@@ -156,6 +178,8 @@ typedef enum {
  * @YAML_GENERATOR_ERROR_EXPANSION: Writing the tree out would re-expand
  *   shared subtrees (aliases) past %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or
  *   the tree refers back to itself. Since: 1.0.1
+ * @YAML_GENERATOR_ERROR_DEPTH: The tree nests deeper than
+ *   %YAML_NODE_MAX_DEPTH levels. Since: 1.0.4
  *
  * Error codes for the %YAML_GENERATOR_ERROR domain.
  *
@@ -165,7 +189,8 @@ typedef enum {
     YAML_GENERATOR_ERROR_EMIT,
     YAML_GENERATOR_ERROR_INVALID_NODE,
     YAML_GENERATOR_ERROR_IO,
-    YAML_GENERATOR_ERROR_EXPANSION
+    YAML_GENERATOR_ERROR_EXPANSION,
+    YAML_GENERATOR_ERROR_DEPTH
 } YamlGeneratorError;
 
 /**

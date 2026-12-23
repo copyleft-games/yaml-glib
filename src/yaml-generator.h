@@ -299,7 +299,9 @@ yaml_generator_get_explicit_end(YamlGenerator *generator);
  * would expand past %YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers
  * back to itself, fails with %YAML_GENERATOR_ERROR_EXPANSION before
  * anything is written; the file, stream and #GFile writers all go through
- * this function and fail the same way.
+ * this function and fail the same way.  So does a tree that nests deeper
+ * than %YAML_NODE_MAX_DEPTH, with %YAML_GENERATOR_ERROR_DEPTH, and a key
+ * or value that is not valid UTF-8, with %YAML_GENERATOR_ERROR_EMIT.
  *
  * Returns: (transfer full) (nullable): the generated YAML string,
  *          or %NULL on error. Free with g_free().

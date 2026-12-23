@@ -678,14 +678,24 @@ yaml_node_copy(YamlNode *node)
  * ExpansionWalk:
  *
  * One yaml_node_check_expansion() pass.  @sizes maps each node seen to
- * its expanded size (a heap guint64), or to NULL while its children are
- * still being counted -- reaching a NULL entry again is a cycle.
+ * its extent, or to NULL while its children are still being counted --
+ * reaching a NULL entry again is a cycle.  @too_deep is set when a path
+ * is longer than YAML_NODE_MAX_DEPTH, and ends the walk as a cycle does:
+ * the walk recurses, so it must not follow such a path to its end.
  */
 typedef struct
 {
     GHashTable *sizes;
     gboolean    cycle;
+    gboolean    too_deep;
 } ExpansionWalk;
+
+/* What one node's subtree comes to when every reference is followed. */
+typedef struct
+{
+    guint64 size;    /* nodes */
+    guint   height;  /* levels of collections, 0 for a scalar */
+} ExpansionExtent;
 
 static guint64
 expansion_add(
@@ -703,17 +713,23 @@ expansion_add(
  * visit under @node, counting each distinct node's subtree once and
  * reusing the count at every further reference, so the pass itself is
  * linear in the distinct nodes however much they are shared.  Saturates
- * at G_MAXUINT64 rather than wrapping.
+ * at G_MAXUINT64 rather than wrapping.  @level is how many collections
+ * enclose @node; @height is set to how many it adds.
  */
 static guint64
 expansion_size(
     ExpansionWalk *walk,
-    YamlNode      *node
+    YamlNode      *node,
+    guint          level,
+    guint         *height
 )
 {
     gpointer found;
     guint64 size;
-    guint64 *stored;
+    ExpansionExtent *stored;
+    guint tallest = 0;
+    guint child_height;
+    gboolean collection;
     guint i;
     guint n;
 
@@ -722,9 +738,24 @@ expansion_size(
         if (found == NULL)
         {
             walk->cycle = TRUE;
+            *height = 0;
             return G_MAXUINT64;
         }
-        return *(guint64 *)found;
+
+        stored = found;
+        *height = stored->height;
+        if (level + stored->height > YAML_NODE_MAX_DEPTH)
+            walk->too_deep = TRUE;
+        return stored->size;
+    }
+
+    collection = (node->type == YAML_NODE_MAPPING ||
+                  node->type == YAML_NODE_SEQUENCE);
+    if (collection && level >= YAML_NODE_MAX_DEPTH)
+    {
+        walk->too_deep = TRUE;
+        *height = 1;
+        return 1;
     }
 
     g_hash_table_insert(walk->sizes, node, NULL);
@@ -734,24 +765,34 @@ expansion_size(
     {
         case YAML_NODE_MAPPING:
             n = yaml_mapping_get_size(node->data.mapping);
-            for (i = 0; i < n && !walk->cycle; i++)
+            for (i = 0; i < n && !walk->cycle && !walk->too_deep; i++)
             {
                 YamlNode *value = yaml_mapping_get_value(node->data.mapping, i);
 
-                if (value != NULL)
-                    size = expansion_add(size, expansion_size(walk, value));
+                if (value == NULL)
+                    continue;
+
+                size = expansion_add(size, expansion_size(walk, value,
+                                                          level + 1,
+                                                          &child_height));
+                tallest = MAX(tallest, child_height);
             }
             break;
 
         case YAML_NODE_SEQUENCE:
             n = yaml_sequence_get_length(node->data.sequence);
-            for (i = 0; i < n && !walk->cycle; i++)
+            for (i = 0; i < n && !walk->cycle && !walk->too_deep; i++)
             {
                 YamlNode *element =
                     yaml_sequence_get_element(node->data.sequence, i);
 
-                if (element != NULL)
-                    size = expansion_add(size, expansion_size(walk, element));
+                if (element == NULL)
+                    continue;
+
+                size = expansion_add(size, expansion_size(walk, element,
+                                                          level + 1,
+                                                          &child_height));
+                tallest = MAX(tallest, child_height);
             }
             break;
 
@@ -761,8 +802,11 @@ expansion_size(
             break;
     }
 
-    stored = g_new(guint64, 1);
-    *stored = size;
+    *height = tallest + (collection ? 1 : 0);
+
+    stored = g_new(ExpansionExtent, 1);
+    stored->size = size;
+    stored->height = *height;
     g_hash_table_insert(walk->sizes, node, stored);
 
     return size;
@@ -772,20 +816,25 @@ gboolean
 yaml_node_count_expansion(
     YamlNode *node,
     guint64  *expanded,
-    guint64  *distinct
+    guint64  *distinct,
+    gboolean *too_deep
 )
 {
     ExpansionWalk walk;
+    guint height;
 
     walk.sizes = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                        NULL, g_free);
     walk.cycle = FALSE;
+    walk.too_deep = FALSE;
 
-    *expanded = expansion_size(&walk, node);
+    *expanded = expansion_size(&walk, node, 0, &height);
     *distinct = g_hash_table_size(walk.sizes);
     g_hash_table_destroy(walk.sizes);
 
-    return !walk.cycle;
+    *too_deep = walk.too_deep;
+
+    return !walk.cycle && !walk.too_deep;
 }
 
 gboolean
@@ -796,11 +845,21 @@ yaml_node_check_expansion(
 {
     guint64 expanded;
     guint64 distinct;
+    gboolean too_deep;
 
     g_return_val_if_fail(node != NULL, FALSE);
 
-    if (!yaml_node_count_expansion(node, &expanded, &distinct))
+    if (!yaml_node_count_expansion(node, &expanded, &distinct, &too_deep))
     {
+        if (too_deep)
+        {
+            g_set_error(error, YAML_GENERATOR_ERROR,
+                        YAML_GENERATOR_ERROR_DEPTH,
+                        "The node tree nests deeper than %d levels",
+                        YAML_NODE_MAX_DEPTH);
+            return FALSE;
+        }
+
         g_set_error(error, YAML_GENERATOR_ERROR,
                     YAML_GENERATOR_ERROR_EXPANSION,
                     "The node tree refers back to itself and cannot be "

@@ -887,7 +887,7 @@ yaml_node_from_json_node(JsonNode *json_node);
  * become JSON strings holding their YAML text.
  *
  * Returns: (transfer full) (nullable): a new #JsonNode, or %NULL when the
- *   expansion was refused
+ *   tree was refused
  *
  * Since: 1.0
  */
@@ -904,7 +904,9 @@ yaml_node_to_json_node(YamlNode *node);
  * subtrees (aliases) would expand past %YAML_NODE_MAX_ALIAS_EXPANSION
  * nodes, or that refers back to itself, fails with
  * %YAML_GENERATOR_ERROR_EXPANSION before anything is built.  The count
- * is taken first and costs one pass over the distinct nodes.
+ * is taken first and costs one pass over the distinct nodes.  A tree that
+ * nests deeper than %YAML_NODE_MAX_DEPTH fails with
+ * %YAML_GENERATOR_ERROR_DEPTH.
  *
  * Returns: (transfer full) (nullable): a new #JsonNode, or %NULL with
  *   @error set

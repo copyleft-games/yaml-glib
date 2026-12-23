@@ -155,8 +155,9 @@ yaml_node_set_parent_internal(
 
 /*
  * Internal: refuse a tree whose shared subtrees would expand past
- * YAML_NODE_MAX_ALIAS_EXPANSION nodes, or that refers back to itself,
- * before anything walks it in full.  Linear in the distinct nodes.
+ * YAML_NODE_MAX_ALIAS_EXPANSION nodes, that nests deeper than
+ * YAML_NODE_MAX_DEPTH, or that refers back to itself, before anything
+ * walks it in full.  Linear in the distinct nodes.
  */
 gboolean
 yaml_node_check_expansion(
@@ -167,13 +168,15 @@ yaml_node_check_expansion(
 /*
  * Internal: count what a walk following every reference would visit
  * under @node (@expanded) and how many distinct nodes it holds
- * (@distinct).  Returns FALSE when the tree refers back to itself.
+ * (@distinct).  Returns FALSE when the tree refers back to itself or
+ * nests deeper than YAML_NODE_MAX_DEPTH; @too_deep says which.
  */
 gboolean
 yaml_node_count_expansion(
     YamlNode *node,
     guint64  *expanded,
-    guint64  *distinct
+    guint64  *distinct,
+    gboolean *too_deep
 );
 
 /*

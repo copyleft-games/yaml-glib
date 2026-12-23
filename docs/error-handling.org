@@ -52,6 +52,9 @@ Errors from =YamlParser= operations.
 | 3    | =YAML_GLIB_PARSER_ERROR_EMPTY_DOCUMENT= | Document is empty            |
 | 4    | =YAML_GLIB_PARSER_ERROR_UNKNOWN=        | Unknown error                |
 | 5    | =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION= | Aliases expand past the parser's budget |
+| 6    | =YAML_GLIB_PARSER_ERROR_DEPTH=          | Nested deeper than =YAML_NODE_MAX_DEPTH= |
+
+=YAML_GLIB_PARSER_ERROR_DEPTH= is a document that nests more than =YAML_NODE_MAX_DEPTH= (256) collections. The limit is fixed: everything that walks a tree recurses once per level, so a deeper one could exhaust the stack of the thread that reads it.
 
 =YAML_GLIB_PARSER_ERROR_ALIAS_EXPANSION= is on by default: a document whose aliases, followed, would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes (a "billion laughs") fails to load. Raise or disable it with =yaml_parser_set_max_alias_expansion()=.
 
@@ -64,10 +67,11 @@ Errors from =YamlGenerator= operations.
 
 | Code | Constant                            | Description               |
 |------+-------------------------------------+---------------------------|
-| 0    | =YAML_GENERATOR_ERROR_EMIT=         | YAML emitter error        |
+| 0    | =YAML_GENERATOR_ERROR_EMIT=         | YAML emitter error, or a key or value that is not UTF-8 |
 | 1    | =YAML_GENERATOR_ERROR_INVALID_NODE= | Node structure is invalid |
 | 2    | =YAML_GENERATOR_ERROR_IO=           | I/O error during output   |
 | 3    | =YAML_GENERATOR_ERROR_EXPANSION=    | Aliases expand past =YAML_NODE_MAX_ALIAS_EXPANSION=, or the tree contains itself |
+| 4    | =YAML_GENERATOR_ERROR_DEPTH=        | The tree nests deeper than =YAML_NODE_MAX_DEPTH=, so what was written could not be read back |
 
 =YAML_GENERATOR_ERROR_EXPANSION= is also what =yaml_node_to_json_node_full()= reports: a document of nested aliases (a "billion laughs") is small to parse and to copy, and is refused with this error, rather than exhausting memory, the moment anything writes it out as YAML or JSON.
 

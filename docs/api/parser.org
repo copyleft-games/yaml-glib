@@ -106,6 +106,11 @@ Sets whether to produce immutable documents.
 
 --------------
 
+** Depth Limit
+A document that nests more than =YAML_NODE_MAX_DEPTH= (256) mappings and sequences fails to load with =YAML_GLIB_PARSER_ERROR_DEPTH=, by any of the load functions; the =error= signal is emitted, and =yaml_parser_get_current_line()= says where. Depth reached through aliases counts. Brackets nested too deep are refused before libyaml builds the document, whose cost grows with the square of that nesting. Since 1.0.4.
+
+--------------
+
 ** Alias Expansion Budget
 *** yaml_parser_set_max_alias_expansion
 #+begin_src C

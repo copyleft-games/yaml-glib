@@ -131,7 +131,9 @@ gchar *yaml_generator_to_data(
 
 Generates YAML as a string.
 
-A node the tree reaches more than once (an alias, as the parser keeps it) is written out in full at every reference. Before writing, the generator counts that expansion; a tree whose sharing would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes, or that contains itself, fails with =YAML_GENERATOR_ERROR_EXPANSION= and nothing is written. The file, stream and =GFile= writers all go through this function and fail the same way. A tree with no shared nodes is never refused.
+A node the tree reaches more than once (an alias, as the parser keeps it) is written out in full at every reference. Before writing, the generator counts that expansion; a tree whose sharing would add more than =YAML_NODE_MAX_ALIAS_EXPANSION= nodes, or that contains itself, fails with =YAML_GENERATOR_ERROR_EXPANSION= and nothing is written. The file, stream and =GFile= writers all go through this function and fail the same way. A tree with no shared nodes is never refused for that.
+
+A tree that nests deeper than =YAML_NODE_MAX_DEPTH= levels fails with =YAML_GENERATOR_ERROR_DEPTH=, since the parser would not load it back (since 1.0.4). A key or value that is not valid UTF-8 fails with =YAML_GENERATOR_ERROR_EMIT=: YAML has no way to write it.
 
 *Parameters:*
 

@@ -356,19 +356,47 @@ anchors_value_free(gpointer value)
 }
 
 /*
+ * One document's conversion.
+ *
+ * @heights holds, for every collection already converted, how many levels
+ * it is tall.  The conversion's own recursion cannot say: an alias is
+ * answered from @anchors without descending, so a list of aliases each
+ * wrapping the one before it converts at depth two and builds a tree as
+ * deep as the list is long.
+ */
+typedef struct
+{
+    yaml_document_t  *doc;
+    GHashTable       *anchors;    /* yaml_node_t -> YamlNode */
+    GHashTable       *heights;    /* yaml_node_t -> guint */
+    YamlCommentIndex *comments;   /* or NULL */
+    gboolean          too_deep;
+    yaml_mark_t       deep_mark;  /* where, when @too_deep */
+} ConvertState;
+
+/*
  * Internal: Convert a libyaml node to a YamlNode.
  * Recursively processes all children.
+ *
+ * @level is how many collections enclose @ynode.  Past
+ * YAML_NODE_MAX_DEPTH it sets @state->too_deep and returns NULL, and so
+ * does every caller above it.
  */
 static YamlNode *
 convert_yaml_node(
-    yaml_document_t  *doc,
-    yaml_node_t      *ynode,
-    GHashTable       *anchors,
-    YamlCommentIndex *comments,
-    gint              anchor_line
+    ConvertState *state,
+    yaml_node_t  *ynode,
+    gint          anchor_line,
+    guint         level
 )
 {
+    yaml_document_t *doc = state->doc;
+    GHashTable *anchors = state->anchors;
+    YamlCommentIndex *comments = state->comments;
     YamlNode *node;
+    YamlNode *seen;
+    guint height = 0;
+    gboolean collection;
 
     if (ynode == NULL)
         return NULL;
@@ -397,18 +425,25 @@ convert_yaml_node(
      * among them -- round the loop this function just stopped going
      * round.
      */
-    if (anchors != NULL)
+    seen = g_hash_table_lookup(anchors, ynode);
+
+    if (seen == YAML_NODE_IN_PROGRESS)
+        return NULL;
+
+    if (seen != NULL)
+        return yaml_node_ref(seen);
+
+    collection = (ynode->type == YAML_SEQUENCE_NODE ||
+                  ynode->type == YAML_MAPPING_NODE);
+
+    if (collection && level >= YAML_NODE_MAX_DEPTH)
     {
-        YamlNode *seen = g_hash_table_lookup(anchors, ynode);
-
-        if (seen == YAML_NODE_IN_PROGRESS)
-            return NULL;
-
-        if (seen != NULL)
-            return yaml_node_ref(seen);
-
-        g_hash_table_insert(anchors, ynode, YAML_NODE_IN_PROGRESS);
+        state->too_deep = TRUE;
+        state->deep_mark = ynode->start_mark;
+        return NULL;
     }
+
+    g_hash_table_insert(anchors, ynode, YAML_NODE_IN_PROGRESS);
 
     node = yaml_node_alloc();
 
@@ -536,11 +571,17 @@ convert_yaml_node(
             {
                 yaml_node_t *child_ynode = yaml_document_get_node(doc, *item);
                 YamlNode *child = convert_yaml_node(
-                    doc, child_ynode, anchors, comments,
-                    child_ynode != NULL ? (gint)child_ynode->start_mark.line : -1);
+                    state, child_ynode,
+                    child_ynode != NULL ? (gint)child_ynode->start_mark.line : -1,
+                    level + 1);
+
+                if (state->too_deep)
+                    break;
 
                 if (child != NULL)
                 {
+                    height = MAX(height, GPOINTER_TO_UINT(
+                        g_hash_table_lookup(state->heights, child_ynode)));
                     yaml_sequence_add_element(
                         yaml_node_get_sequence(node),
                         child
@@ -573,11 +614,16 @@ convert_yaml_node(
                 if (key != NULL)
                 {
                     YamlNode *value = convert_yaml_node(
-                        doc, value_ynode, anchors, comments,
-                        key_ynode != NULL ? (gint)key_ynode->start_mark.line : -1);
+                        state, value_ynode,
+                        (gint)key_ynode->start_mark.line, level + 1);
+
+                    if (state->too_deep)
+                        break;
 
                     if (value != NULL)
                     {
+                        height = MAX(height, GPOINTER_TO_UINT(
+                            g_hash_table_lookup(state->heights, value_ynode)));
                         yaml_mapping_set_member(
                             yaml_node_get_mapping(node),
                             key,
@@ -594,7 +640,7 @@ convert_yaml_node(
              * commented-out option at the end of a section stays in the
              * section.  Block mappings only -- a flow mapping is one line.
              */
-            if (comments != NULL &&
+            if (comments != NULL && !state->too_deep &&
                 ynode->data.mapping.style != YAML_FLOW_MAPPING_STYLE)
             {
                 gboolean foot_blank = FALSE;
@@ -616,6 +662,26 @@ convert_yaml_node(
             break;
     }
 
+    if (collection)
+    {
+        /*
+         * Refused before it is linked into anything, while every subtree
+         * is still short enough to free: freeing recurses too.
+         */
+        height++;
+        if (!state->too_deep && level + height > YAML_NODE_MAX_DEPTH)
+        {
+            state->too_deep = TRUE;
+            state->deep_mark = ynode->start_mark;
+        }
+        if (state->too_deep)
+        {
+            yaml_node_unref(node);
+            return NULL;
+        }
+        g_hash_table_insert(state->heights, ynode, GUINT_TO_POINTER(height));
+    }
+
     /*
      * Built: replace the in-progress marker with the node itself, so a
      * later alias to the same anchor shares it rather than converting
@@ -623,10 +689,112 @@ convert_yaml_node(
      * deep by nine aliases was 9^9 conversions -- a 478-byte file that
      * exhausted four gigabytes in six seconds.
      */
-    if (anchors != NULL)
-        g_hash_table_insert(anchors, ynode, yaml_node_ref(node));
+    g_hash_table_insert(anchors, ynode, yaml_node_ref(node));
 
     return node;
+}
+
+/*
+ * Internal: whether flow collections nest past YAML_NODE_MAX_DEPTH.
+ *
+ * convert_yaml_node() refuses any document that is too deep, but libyaml
+ * has built the whole of it by then, and its scanner looks at every open
+ * flow level for every token: sixty thousand brackets were seconds of
+ * CPU.  This stops at the first bracket too many.  Block nesting costs
+ * libyaml nothing extra, so it is left to the conversion, and a document
+ * with too few brackets to be too deep is not scanned at all.
+ */
+static gboolean
+flow_nests_too_deep(
+    const gchar *data,
+    gsize        length,
+    yaml_mark_t *mark
+)
+{
+    yaml_parser_t parser;
+    guint brackets = 0;
+    guint depth = 0;
+    gboolean too_deep = FALSE;
+    gboolean done = FALSE;
+    gsize i;
+
+    for (i = 0; i < length && brackets <= YAML_NODE_MAX_DEPTH; i++)
+    {
+        if (data[i] == '[' || data[i] == '{')
+            brackets++;
+    }
+
+    if (brackets <= YAML_NODE_MAX_DEPTH || !yaml_parser_initialize(&parser))
+        return FALSE;
+
+    yaml_parser_set_input_string(&parser, (const unsigned char *)data, length);
+
+    while (!done && !too_deep)
+    {
+        yaml_token_t token;
+
+        /* a source that does not scan is reported by the parse that follows */
+        if (!yaml_parser_scan(&parser, &token))
+            break;
+
+        switch (token.type)
+        {
+            case YAML_FLOW_SEQUENCE_START_TOKEN:
+            case YAML_FLOW_MAPPING_START_TOKEN:
+                depth++;
+                if (depth > YAML_NODE_MAX_DEPTH)
+                {
+                    too_deep = TRUE;
+                    *mark = token.start_mark;
+                }
+                break;
+
+            case YAML_FLOW_SEQUENCE_END_TOKEN:
+            case YAML_FLOW_MAPPING_END_TOKEN:
+                if (depth > 0)
+                    depth--;
+                break;
+
+            case YAML_STREAM_END_TOKEN:
+                done = TRUE;
+                break;
+
+            default:
+                break;
+        }
+
+        yaml_token_delete(&token);
+    }
+
+    yaml_parser_delete(&parser);
+
+    return too_deep;
+}
+
+/* Internal: emits ::error and sets @error for a document that is too deep. */
+static void
+report_too_deep(
+    YamlParser         *self,
+    const yaml_mark_t  *mark,
+    GError            **error
+)
+{
+    YamlParserPrivate *priv = yaml_parser_get_instance_private(self);
+    GError *depth_error;
+
+    priv->current_line = mark->line + 1;
+    priv->current_column = mark->column + 1;
+
+    depth_error = g_error_new(YAML_GLIB_PARSER_ERROR,
+                              YAML_GLIB_PARSER_ERROR_DEPTH,
+                              "Nested deeper than %d levels at line %u, "
+                              "column %u",
+                              YAML_NODE_MAX_DEPTH,
+                              priv->current_line,
+                              priv->current_column);
+
+    g_signal_emit(self, signals[SIGNAL_ERROR], 0, depth_error);
+    g_propagate_error(error, depth_error);
 }
 
 /*
@@ -645,7 +813,25 @@ yaml_parser_parse_internal(
     yaml_document_t doc;
     gboolean success = TRUE;
     GHashTable *anchors;
+    GHashTable *heights;
     YamlCommentIndex *comments = NULL;
+    yaml_mark_t deep_mark;
+
+    /* An empty stream collects into no buffer at all; libyaml wants one. */
+    if (data == NULL)
+    {
+        data = "";
+        length = 0;
+    }
+
+    /* Before the comment scan, which would pay for the nesting as well. */
+    if (flow_nests_too_deep(data, length, &deep_mark))
+    {
+        g_signal_emit(self, signals[SIGNAL_PARSE_START], 0);
+        report_too_deep(self, &deep_mark, error);
+        g_signal_emit(self, signals[SIGNAL_PARSE_END], 0);
+        return FALSE;
+    }
 
     /*
      * Built once for the whole source, before the document parse.  It needs
@@ -678,6 +864,7 @@ yaml_parser_parse_internal(
      */
     anchors = g_hash_table_new_full(g_direct_hash, g_direct_equal,
                                     NULL, anchors_value_free);
+    heights = g_hash_table_new(g_direct_hash, g_direct_equal);
 
     while (TRUE)
     {
@@ -685,6 +872,7 @@ yaml_parser_parse_internal(
         yaml_node_t *root;
         YamlNode *root_node;
         GPtrArray *header;
+        ConvertState state;
 
         if (!yaml_parser_load(&parser, &doc))
         {
@@ -745,8 +933,25 @@ yaml_parser_parse_internal(
          * two's root was answered with document one's tree.
          */
         g_hash_table_remove_all(anchors);
+        g_hash_table_remove_all(heights);
 
-        root_node = convert_yaml_node(&doc, root, anchors, comments, -1);
+        memset(&state, 0, sizeof(state));
+        state.doc = &doc;
+        state.anchors = anchors;
+        state.heights = heights;
+        state.comments = comments;
+
+        root_node = convert_yaml_node(&state, root, -1, 0);
+
+        if (state.too_deep)
+        {
+            report_too_deep(self, &state.deep_mark, error);
+            success = FALSE;
+
+            g_clear_pointer(&header, g_ptr_array_unref);
+            yaml_document_delete(&doc);
+            break;
+        }
 
         /*
          * Converting kept every alias as a shared node, so this document
@@ -761,9 +966,14 @@ yaml_parser_parse_internal(
         {
             guint64 expanded;
             guint64 distinct;
+            gboolean too_deep;
 
-            /* a parsed tree has no cycles: the conversion refuses them */
-            yaml_node_count_expansion(root_node, &expanded, &distinct);
+            /*
+             * A parsed tree has no cycles and is not too deep: the
+             * conversion refuses both.
+             */
+            yaml_node_count_expansion(root_node, &expanded, &distinct,
+                                      &too_deep);
             if (expanded - distinct > priv->max_alias_expansion)
             {
                 GError *expansion_error;
@@ -813,6 +1023,7 @@ yaml_parser_parse_internal(
     }
 
     g_hash_table_destroy(anchors);
+    g_hash_table_destroy(heights);
     g_clear_pointer(&comments, yaml_comment_index_free);
     yaml_parser_delete(&parser);
 

@@ -10,6 +10,8 @@
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <string.h>
 #include "yaml-glib.h"
 
 /* Test parsing a simple mapping */
@@ -837,6 +839,280 @@ test_parser_null_error_load_from_gfile_async(void)
     g_unlink(path);
 }
 
+/* An empty stream is an empty document, as an empty file is. */
+static void
+on_empty_stream_loaded(
+    GObject      *source,
+    GAsyncResult *result,
+    gpointer      user_data
+)
+{
+    g_autoptr(GError) error = NULL;
+
+    g_assert_true(yaml_parser_load_from_stream_finish(YAML_PARSER(source),
+                                                      result, &error));
+    g_assert_no_error(error);
+    g_main_loop_quit((GMainLoop *)user_data);
+}
+
+static void
+test_parser_empty_stream(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new();
+    g_autoptr(GInputStream) again = g_memory_input_stream_new();
+    g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
+    g_autoptr(GError) error = NULL;
+
+    yaml_parser_set_capture_comments(parser, TRUE);
+    g_assert_true(yaml_parser_load_from_stream(parser, stream, NULL, &error));
+    g_assert_no_error(error);
+    g_assert_cmpuint(yaml_parser_get_n_documents(parser), ==, 0);
+
+    yaml_parser_load_from_stream_async(parser, again, NULL,
+                                       on_empty_stream_loaded, loop);
+    g_main_loop_run(loop);
+    g_assert_cmpuint(yaml_parser_get_n_documents(parser), ==, 0);
+}
+
+static gchar *
+repeat(const gchar *head, const gchar *middle, const gchar *tail, guint n)
+{
+    GString *out = g_string_new(NULL);
+    guint i;
+
+    for (i = 0; i < n; i++)
+        g_string_append(out, head);
+    g_string_append(out, middle);
+    for (i = 0; i < n; i++)
+        g_string_append(out, tail);
+
+    return g_string_free(out, FALSE);
+}
+
+/* @n mappings, each a member of the one before, a line and a column apart */
+static gchar *
+nested_mappings(guint n)
+{
+    GString *out = g_string_new(NULL);
+    guint i;
+
+    for (i = 0; i < n; i++)
+        g_string_append_printf(out, "%*sk:\n", (gint)i, "");
+    g_string_truncate(out, out->len - 1);
+    g_string_append(out, " v\n");
+
+    return g_string_free(out, FALSE);
+}
+
+/*
+ * Each entry wraps the one before it through an alias.  No line nests more
+ * than two deep and the conversion never descends further, but the tree is
+ * as deep as the list is long.
+ */
+static gchar *
+alias_chain(const gchar *head, const gchar *tail, guint n)
+{
+    GString *out = g_string_new(NULL);
+    guint i;
+
+    g_string_append_printf(out, "%s&a0 [x]%s", head, tail);
+    for (i = 1; i < n; i++)
+        g_string_append_printf(out, "%s&a%u [*a%u]%s", head, i, i - 1, tail);
+
+    return g_string_free(out, FALSE);
+}
+
+/* Every walk this library has, over a tree at the limit. */
+static gpointer
+walk_deep_documents(gpointer data)
+{
+    gchar **documents = data;
+    guint i;
+
+    for (i = 0; documents[i] != NULL; i++)
+    {
+        g_autoptr(YamlParser) parser = yaml_parser_new_immutable();
+        g_autoptr(YamlGenerator) generator = yaml_generator_new();
+        g_autoptr(YamlNode) copy = NULL;
+        g_autoptr(GError) error = NULL;
+        g_autofree gchar *plain = NULL;
+        g_autofree gchar *commented = NULL;
+        JsonNode *json;
+        YamlNode *root;
+
+        yaml_parser_set_capture_comments(parser, TRUE);
+        g_assert_true(yaml_parser_load_from_data(parser, documents[i], -1,
+                                                 &error));
+        g_assert_no_error(error);
+        root = yaml_parser_get_root(parser);
+
+        copy = yaml_node_copy(root);
+        g_assert_true(yaml_node_equal(root, copy));
+        g_assert_cmpuint(yaml_node_hash(root), ==, yaml_node_hash(copy));
+
+        json = yaml_node_to_json_node_full(root, &error);
+        g_assert_no_error(error);
+        json_node_unref(json);
+
+        yaml_generator_set_root(generator, root);
+        plain = yaml_generator_to_data(generator, NULL, &error);
+        g_assert_no_error(error);
+        yaml_generator_set_emit_comments(generator, TRUE);
+        commented = yaml_generator_to_data(generator, NULL, &error);
+        g_assert_no_error(error);
+
+        /* what was written can be read */
+        yaml_parser_reset(parser);
+        g_assert_true(yaml_parser_load_from_data(parser, commented, -1,
+                                                 &error));
+        g_assert_no_error(error);
+        yaml_parser_reset(parser);
+        g_assert_true(yaml_parser_load_from_data(parser, plain, -1, &error));
+        g_assert_no_error(error);
+    }
+
+    return NULL;
+}
+
+/*
+ * A document at the limit loads, and nothing done to it runs out of a
+ * 256 KiB thread stack; one level more is refused, however it nests.
+ */
+static void
+test_parser_depth_limit(void)
+{
+    g_auto(GStrv) deepest = g_new0(gchar *, 5);
+    g_auto(GStrv) deeper = g_new0(gchar *, 5);
+    pthread_attr_t attributes;
+    pthread_t thread;
+    guint i;
+
+    deepest[0] = repeat("[", "x", "]", YAML_NODE_MAX_DEPTH);
+    deepest[1] = repeat("{k: ", "x", "}", YAML_NODE_MAX_DEPTH);
+    deepest[2] = repeat("- ", "x", "", YAML_NODE_MAX_DEPTH);
+    deepest[3] = nested_mappings(YAML_NODE_MAX_DEPTH);
+
+    g_assert_cmpint(pthread_attr_init(&attributes), ==, 0);
+    g_assert_cmpint(pthread_attr_setstacksize(&attributes, 256 * 1024), ==, 0);
+    g_assert_cmpint(pthread_create(&thread, &attributes, walk_deep_documents,
+                                   deepest), ==, 0);
+    g_assert_cmpint(pthread_join(thread, NULL), ==, 0);
+    pthread_attr_destroy(&attributes);
+
+    deeper[0] = repeat("[", "x", "]", YAML_NODE_MAX_DEPTH + 1);
+    deeper[1] = repeat("{k: ", "x", "}", YAML_NODE_MAX_DEPTH + 1);
+    deeper[2] = repeat("- ", "x", "", YAML_NODE_MAX_DEPTH + 1);
+    deeper[3] = nested_mappings(YAML_NODE_MAX_DEPTH + 1);
+
+    for (i = 0; deeper[i] != NULL; i++)
+    {
+        g_autoptr(YamlParser) parser = yaml_parser_new();
+        g_autoptr(GError) error = NULL;
+        gint signalled = -1;
+
+        g_signal_connect(parser, "error", G_CALLBACK(on_budget_error),
+                         &signalled);
+        g_assert_false(yaml_parser_load_from_data(parser, deeper[i], -1,
+                                                  &error));
+        g_assert_error(error, YAML_GLIB_PARSER_ERROR,
+                       YAML_GLIB_PARSER_ERROR_DEPTH);
+        g_assert_cmpint(signalled, ==, YAML_GLIB_PARSER_ERROR_DEPTH);
+        g_assert_cmpuint(yaml_parser_get_n_documents(parser), ==, 0);
+    }
+}
+
+/*
+ * Far past the limit is refused as cheaply, and without the stack paying
+ * for it: by brackets, by dashes, and through aliases, with their budget
+ * switched off.
+ */
+static void
+test_parser_depth_hostile(void)
+{
+    g_auto(GStrv) documents = g_new0(gchar *, 6);
+    guint i;
+
+    documents[0] = repeat("[", "", "]", 100000);
+    documents[1] = repeat("[", "", "", 100000);
+    documents[2] = repeat("- ", "x", "", 100000);
+    documents[3] = alias_chain("- ", "\n", 3000);
+    documents[4] = alias_chain("? ", "\n: v\n", 3000);
+    {
+        /* keys that are collections are skipped; the last one is not */
+        gchar *skipped = documents[4];
+
+        documents[4] = g_strconcat(skipped, "last: *a2999\n", NULL);
+        g_free(skipped);
+    }
+
+    for (i = 0; documents[i] != NULL; i++)
+    {
+        g_autoptr(YamlParser) parser = yaml_parser_new();
+        g_autoptr(GError) error = NULL;
+
+        yaml_parser_set_max_alias_expansion(parser, 0);
+        yaml_parser_set_capture_comments(parser, TRUE);
+        g_assert_false(yaml_parser_load_from_data(parser, documents[i], -1,
+                                                  &error));
+        g_assert_error(error, YAML_GLIB_PARSER_ERROR,
+                       YAML_GLIB_PARSER_ERROR_DEPTH);
+    }
+}
+
+/* Wide is not deep: brackets are only counted while they are open. */
+static void
+test_parser_depth_counts_nesting(void)
+{
+    g_autoptr(YamlParser) parser = yaml_parser_new();
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *wide = repeat("- [{a: '[[[['}]\n", "", "", 5000);
+
+    g_assert_true(yaml_parser_load_from_data(parser, wide, -1, &error));
+    g_assert_no_error(error);
+}
+
+/* A tree built by hand past the limit is not written: it would not load. */
+static void
+test_generator_depth_limit(void)
+{
+    g_autoptr(YamlGenerator) generator = yaml_generator_new();
+    g_autoptr(YamlNode) node = yaml_node_new_string("x");
+    g_autoptr(GError) error = NULL;
+    guint i;
+
+    for (i = 0; i <= YAML_NODE_MAX_DEPTH; i++)
+    {
+        g_autoptr(YamlSequence) sequence = yaml_sequence_new();
+        g_autofree gchar *text = NULL;
+
+        if (i == YAML_NODE_MAX_DEPTH)
+        {
+            yaml_generator_set_root(generator, node);
+            text = yaml_generator_to_data(generator, NULL, &error);
+            g_assert_no_error(error);
+            g_assert_nonnull(text);
+        }
+
+        yaml_sequence_add_element(sequence, node);
+        yaml_node_unref(node);
+        node = yaml_node_new_sequence(sequence);
+    }
+
+    yaml_generator_set_root(generator, node);
+    g_assert_null(yaml_generator_to_data(generator, NULL, &error));
+    g_assert_error(error, YAML_GENERATOR_ERROR, YAML_GENERATOR_ERROR_DEPTH);
+    g_clear_error(&error);
+
+    yaml_generator_set_emit_comments(generator, TRUE);
+    g_assert_null(yaml_generator_to_data(generator, NULL, &error));
+    g_assert_error(error, YAML_GENERATOR_ERROR, YAML_GENERATOR_ERROR_DEPTH);
+    g_clear_error(&error);
+
+    g_assert_null(yaml_node_to_json_node_full(node, &error));
+    g_assert_error(error, YAML_GENERATOR_ERROR, YAML_GENERATOR_ERROR_DEPTH);
+}
+
 int
 main(
     int   argc,
@@ -887,6 +1163,12 @@ main(
                     test_parser_null_error_load_from_stream_async);
     g_test_add_func("/parser/null_error/load_from_gfile_async",
                     test_parser_null_error_load_from_gfile_async);
+    g_test_add_func("/parser/empty_stream", test_parser_empty_stream);
+    g_test_add_func("/parser/depth/limit", test_parser_depth_limit);
+    g_test_add_func("/parser/depth/hostile", test_parser_depth_hostile);
+    g_test_add_func("/parser/depth/counts-nesting",
+                    test_parser_depth_counts_nesting);
+    g_test_add_func("/generator/depth/limit", test_generator_depth_limit);
 
     return g_test_run();
 }
