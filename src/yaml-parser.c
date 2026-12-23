@@ -303,12 +303,18 @@ yaml_parser_set_immutable(
  * Called with the line of the thing a reader would say the comment is
  * about -- a mapping key, or a sequence element -- rather than the line
  * libyaml happens to record for the value.
+ *
+ * @claim_trailing is whether a comment at the end of the line becomes
+ * this node's alone.  In `k: [1, 2]  # why` the key and both items sit on
+ * one line; handing it to each of them wrote the comment back three
+ * times.
  */
 static void
 attach_comments(
     YamlNode         *node,
     YamlCommentIndex *comments,
-    guint             line
+    guint             line,
+    gboolean          claim_trailing
 )
 {
     GPtrArray *leading;
@@ -334,7 +340,8 @@ attach_comments(
         g_ptr_array_unref(leading);
     }
 
-    trailing = yaml_comment_index_get_trailing(comments, line);
+    trailing = yaml_comment_index_get_trailing(comments, line,
+                                               claim_trailing);
     if (trailing != NULL)
         yaml_node_set_trailing_comment(node, trailing);
 }
@@ -387,6 +394,7 @@ convert_yaml_node(
     ConvertState *state,
     yaml_node_t  *ynode,
     gint          anchor_line,
+    gboolean      in_sequence,
     guint         level
 )
 {
@@ -462,7 +470,15 @@ convert_yaml_node(
      * gives it to the entry, which is what was meant.
      */
     if (comments != NULL && anchor_line >= 0)
-        attach_comments(node, comments, (guint)anchor_line);
+    {
+        /*
+         * A collection that is a sequence entry shares the line with its
+         * first member (`- id: chief  # why`), and the writer puts the
+         * comment there, so the entry reports it without taking it.
+         */
+        attach_comments(node, comments, (guint)anchor_line,
+                        !(in_sequence && collection));
+    }
 
     /* Handle tag */
     if (ynode->tag != NULL)
@@ -573,7 +589,7 @@ convert_yaml_node(
                 YamlNode *child = convert_yaml_node(
                     state, child_ynode,
                     child_ynode != NULL ? (gint)child_ynode->start_mark.line : -1,
-                    level + 1);
+                    TRUE, level + 1);
 
                 if (state->too_deep)
                     break;
@@ -615,7 +631,7 @@ convert_yaml_node(
                 {
                     YamlNode *value = convert_yaml_node(
                         state, value_ynode,
-                        (gint)key_ynode->start_mark.line, level + 1);
+                        (gint)key_ynode->start_mark.line, FALSE, level + 1);
 
                     if (state->too_deep)
                         break;
@@ -941,7 +957,7 @@ yaml_parser_parse_internal(
         state.heights = heights;
         state.comments = comments;
 
-        root_node = convert_yaml_node(&state, root, -1, 0);
+        root_node = convert_yaml_node(&state, root, -1, FALSE, 0);
 
         if (state.too_deep)
         {

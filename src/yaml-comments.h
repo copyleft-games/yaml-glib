@@ -122,13 +122,15 @@ GPtrArray *
 yaml_comment_index_take_header(YamlCommentIndex *index);
 
 /*
- * The comment sharing @line with content, if any.
+ * The comment sharing @line with content, if any and not yet claimed.
+ * With @claim it is this caller's: nobody asking after it is given it.
  *
  * Returns: (transfer none) (nullable): the comment text, or NULL
  */
 const gchar *
 yaml_comment_index_get_trailing(YamlCommentIndex *index,
-                                guint             line);
+                                guint             line,
+                                gboolean          claim);
 
 G_END_DECLS
 

@@ -113,6 +113,25 @@ them -- and a generator that guesses will quote both, turning a boolean into
 a string.  The parser records how each scalar was written, and the writer
 honours it.
 
+** Every string comes back
+
+Whatever a string value or a key holds, the text written for it reads back as that string and as nothing else. The writer picks the plainest form that can carry it (since 1.0.4 in every case below):
+
+| The string                                                        | Written as                                                                   |
+|-------------------------------------------------------------------+------------------------------------------------------------------------------|
+| Nothing special in it                                             | plain                                                                        |
+| Would read as a number, a boolean, null or structure              | single-quoted                                                                |
+| Several lines                                                     | a literal block, marked =-= or =+= when it ends in no newline or several     |
+| Several lines, the first of them indented                         | a literal block that also states its indentation, as a digit after the bar     |
+| A control character, CR, NEL, U+2028, U+2029 or a byte order mark | double-quoted, with escapes, on one line                                     |
+| A key longer than a reader looks for the =:= of                   | the same forms, behind =?=                                                   |
+
+CR, NEL, U+2028 and U+2029 end a line in YAML as a newline does, so text holding one is never written raw. In a comment, which has no escapes, a line break starts another comment line (or becomes a space in a trailing comment) and an unprintable character becomes U+FFFD.
+
+A key or value that is not UTF-8 cannot be said in YAML at all: =yaml_generator_to_data()= returns =NULL= with =YAML_GENERATOR_ERROR_EMIT=.
+
+A comment beside a multi-line string goes on the block's header, =key: |  # why=. That is the only line of a block a comment can be on.
+
 ** Limitations
 
 - Emission uses a block-style writer, because libyaml's emitter has no

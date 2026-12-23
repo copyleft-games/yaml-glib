@@ -504,6 +504,11 @@ get_yaml_scalar_style(YamlScalarStyle style)
  *
  * Recursively emits a node and all its children.
  *
+ * An event that could not be initialised -- text that is not UTF-8 -- is
+ * never handed to the emitter: it still holds the previous event, whose
+ * buffers the emitter has already freed.  libyaml lets an encoded
+ * surrogate through and will not read it back, so GLib is asked first.
+ *
  * Returns: TRUE on success
  */
 static gboolean
@@ -533,15 +538,14 @@ emit_node(
             mapping = yaml_node_get_mapping(node);
             n_members = yaml_mapping_get_size(mapping);
 
-            yaml_mapping_start_event_initialize(
-                &event,
-                (yaml_char_t *)anchor,
-                (yaml_char_t *)tag,
-                tag == NULL ? 1 : 0,
-                YAML_ANY_MAPPING_STYLE
-            );
-
-            if (!yaml_emitter_emit(emitter, &event))
+            if (!yaml_mapping_start_event_initialize(
+                    &event,
+                    (yaml_char_t *)anchor,
+                    (yaml_char_t *)tag,
+                    tag == NULL ? 1 : 0,
+                    YAML_ANY_MAPPING_STYLE
+                ) ||
+                !yaml_emitter_emit(emitter, &event))
             {
                 g_set_error(error,
                             YAML_GENERATOR_ERROR,
@@ -559,17 +563,17 @@ emit_node(
                 value = yaml_mapping_get_member(mapping, key);
 
                 /* Emit key as scalar */
-                yaml_scalar_event_initialize(
-                    &event,
-                    NULL,
-                    NULL,
-                    (yaml_char_t *)key,
-                    (int)strlen(key),
-                    1, 1,
-                    YAML_PLAIN_SCALAR_STYLE
-                );
-
-                if (!yaml_emitter_emit(emitter, &event))
+                if (!g_utf8_validate(key, -1, NULL) ||
+                    !yaml_scalar_event_initialize(
+                        &event,
+                        NULL,
+                        NULL,
+                        (yaml_char_t *)key,
+                        (int)strlen(key),
+                        1, 1,
+                        YAML_PLAIN_SCALAR_STYLE
+                    ) ||
+                    !yaml_emitter_emit(emitter, &event))
                 {
                     g_set_error(error,
                                 YAML_GENERATOR_ERROR,
@@ -606,15 +610,14 @@ emit_node(
             sequence = yaml_node_get_sequence(node);
             n_elements = yaml_sequence_get_length(sequence);
 
-            yaml_sequence_start_event_initialize(
-                &event,
-                (yaml_char_t *)anchor,
-                (yaml_char_t *)tag,
-                tag == NULL ? 1 : 0,
-                YAML_ANY_SEQUENCE_STYLE
-            );
-
-            if (!yaml_emitter_emit(emitter, &event))
+            if (!yaml_sequence_start_event_initialize(
+                    &event,
+                    (yaml_char_t *)anchor,
+                    (yaml_char_t *)tag,
+                    tag == NULL ? 1 : 0,
+                    YAML_ANY_SEQUENCE_STYLE
+                ) ||
+                !yaml_emitter_emit(emitter, &event))
             {
                 g_set_error(error,
                             YAML_GENERATOR_ERROR,
@@ -672,18 +675,18 @@ emit_node(
                 yaml_scalar_text_is_typed(value))
                 style = YAML_SCALAR_STYLE_SINGLE_QUOTED;
 
-            yaml_scalar_event_initialize(
-                &event,
-                (yaml_char_t *)anchor,
-                (yaml_char_t *)tag,
-                (yaml_char_t *)value,
-                (int)strlen(value),
-                tag == NULL ? 1 : 0,
-                tag == NULL ? 1 : 0,
-                get_yaml_scalar_style(style)
-            );
-
-            if (!yaml_emitter_emit(emitter, &event))
+            if (!g_utf8_validate(value, -1, NULL) ||
+                !yaml_scalar_event_initialize(
+                    &event,
+                    (yaml_char_t *)anchor,
+                    (yaml_char_t *)tag,
+                    (yaml_char_t *)value,
+                    (int)strlen(value),
+                    tag == NULL ? 1 : 0,
+                    tag == NULL ? 1 : 0,
+                    get_yaml_scalar_style(style)
+                ) ||
+                !yaml_emitter_emit(emitter, &event))
             {
                 g_set_error(error,
                             YAML_GENERATOR_ERROR,
@@ -697,17 +700,16 @@ emit_node(
 
         case YAML_NODE_NULL:
         {
-            yaml_scalar_event_initialize(
-                &event,
-                (yaml_char_t *)anchor,
-                (yaml_char_t *)tag,
-                (yaml_char_t *)"null",
-                4,
-                1, 1,
-                YAML_PLAIN_SCALAR_STYLE
-            );
-
-            if (!yaml_emitter_emit(emitter, &event))
+            if (!yaml_scalar_event_initialize(
+                    &event,
+                    (yaml_char_t *)anchor,
+                    (yaml_char_t *)tag,
+                    (yaml_char_t *)"null",
+                    4,
+                    1, 1,
+                    YAML_PLAIN_SCALAR_STYLE
+                ) ||
+                !yaml_emitter_emit(emitter, &event))
             {
                 g_set_error(error,
                             YAML_GENERATOR_ERROR,
@@ -816,7 +818,7 @@ yaml_generator_to_data(
      */
     if (priv->emit_comments)
     {
-        result = yaml_writer_render(root, priv->indent_spaces);
+        result = yaml_writer_render(root, priv->indent_spaces, error);
 
         if (length != NULL)
             *length = (result != NULL) ? strlen(result) : 0;

@@ -138,6 +138,14 @@ gboolean
 yaml_scalar_text_is_typed(const gchar *text);
 
 /*
+ * How many bytes the line break at @text takes, or 0 when there is none.
+ * YAML 1.1, and so libyaml, breaks a line at CR, CRLF, NEL (U+0085), LS
+ * (U+2028) and PS (U+2029) as well as at LF.
+ */
+gsize
+yaml_text_break_width(const gchar *text);
+
+/*
  * Drops the type a scalar's text was resolved to, so @node is the
  * string it spells wherever a type is reported (yaml_node_to_json_node()).
  */

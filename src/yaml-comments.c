@@ -6,6 +6,7 @@
  */
 
 #include "yaml-comments.h"
+#include "yaml-private.h"
 
 #include <yaml.h>
 #include <string.h>
@@ -19,8 +20,12 @@ typedef enum {
 typedef struct {
     YamlLineKind  kind;
     gchar        *comment;    /* owned; NULL when there is none */
-    gint          last_token_end_col;  /* -1 when no token ends on this line */
+    gint          last_token_end_col;  /* in characters, as libyaml counts;
+                                        * -1 when no token ends on this line */
     gboolean      inside_token;        /* a multi-line token covers this line */
+    gboolean      starts_inside;       /* a token from above ends on this line */
+    gboolean      opens_flow_scalar;   /* a quoted or plain scalar starts here
+                                        * and goes on below */
     guint         column;              /* where a whole-line comment's '#' is */
     guint         indent;              /* the line's leading whitespace */
 } YamlLineInfo;
@@ -114,6 +119,30 @@ scan_token_extents(const gchar *data, gsize length, GArray *lines)
             g_array_index(lines, YamlLineInfo, line).inside_token = TRUE;
         }
 
+        if (token.start_mark.line < token.end_mark.line)
+        {
+            /*
+             * The rest of the line a quoted or plain scalar starts on is
+             * its text.  A block scalar's is not: its header can carry a
+             * comment.
+             */
+            line = (guint)token.start_mark.line;
+            if (line < lines->len && token.type == YAML_SCALAR_TOKEN &&
+                token.data.scalar.style != YAML_LITERAL_SCALAR_STYLE &&
+                token.data.scalar.style != YAML_FOLDED_SCALAR_STYLE)
+            {
+                g_array_index(lines, YamlLineInfo, line).opens_flow_scalar = TRUE;
+            }
+
+            /*
+             * It ends on its last line, unless that is column 0, which is
+             * how a block scalar says it ended with the line before.
+             */
+            line = (guint)token.end_mark.line;
+            if (line < lines->len && token.end_mark.column > 0)
+                g_array_index(lines, YamlLineInfo, line).starts_inside = TRUE;
+        }
+
         line = (guint)token.end_mark.line;
         if (line < lines->len)
         {
@@ -131,6 +160,52 @@ scan_token_extents(const gchar *data, gsize length, GArray *lines)
     return ok;
 }
 
+/*
+ * Splits @data into the lines libyaml counts.  It ends a line at CR, CRLF,
+ * NEL, LS and PS as well as at LF; splitting at LF alone put every line
+ * after a lone CR out of step with the marks the comments are placed by.
+ */
+static gchar **
+split_lines(const gchar *data)
+{
+    GPtrArray *lines = g_ptr_array_new();
+    const gchar *start = data;
+    const gchar *p = data;
+
+    while (*p != '\0')
+    {
+        gsize width = yaml_text_break_width(p);
+
+        if (width == 0)
+        {
+            p++;
+            continue;
+        }
+
+        g_ptr_array_add(lines, g_strndup(start, (gsize)(p - start)));
+        p += width;
+        start = p;
+    }
+
+    g_ptr_array_add(lines, g_strdup(start));
+    g_ptr_array_add(lines, NULL);
+
+    return (gchar **)g_ptr_array_free(lines, FALSE);
+}
+
+/* Where character @column of @line begins, or NULL when it has no such one. */
+static const gchar *
+line_at_column(const gchar *line, gint column)
+{
+    while (column > 0 && *line != '\0')
+    {
+        line = g_utf8_next_char(line);
+        column--;
+    }
+
+    return column == 0 ? line : NULL;
+}
+
 YamlCommentIndex *
 yaml_comment_index_new(const gchar *data, gsize length)
 {
@@ -142,8 +217,22 @@ yaml_comment_index_new(const gchar *data, gsize length)
 
     g_return_val_if_fail(data != NULL, NULL);
 
+    /* A byte order mark is not in the first line's columns. */
+    if (length >= 3 && memcmp(data, "\xef\xbb\xbf", 3) == 0)
+    {
+        data += 3;
+        length -= 3;
+    }
+
+    /*
+     * libyaml also reads UTF-16, whose bytes are not text to look for a
+     * '#' in; such a source has no comments here.
+     */
+    if (!g_utf8_validate(data, (gssize)length, NULL))
+        length = 0;
+
     owned = g_strndup(data, length);
-    split = g_strsplit(owned, "\n", -1);
+    split = split_lines(owned);
     n_lines = g_strv_length(split);
 
     index = g_new0(YamlCommentIndex, 1);
@@ -171,7 +260,6 @@ yaml_comment_index_new(const gchar *data, gsize length)
         YamlLineInfo *info = &g_array_index(index->lines, YamlLineInfo, line_index);
         const gchar *line = split[line_index];
         const gchar *p;
-        gsize offset;
 
         if (info->inside_token)
         {
@@ -185,13 +273,13 @@ yaml_comment_index_new(const gchar *data, gsize length)
 
         info->indent = (guint)(p - line);
 
-        if (*p == '\0' || *p == '\r')
+        if (*p == '\0' && !info->starts_inside)
         {
             info->kind = LINE_BLANK;
             continue;
         }
 
-        if (*p == '#')
+        if (*p == '#' && !info->starts_inside)
         {
             info->kind = LINE_COMMENT;
             info->column = (guint)(p - line);
@@ -207,14 +295,12 @@ yaml_comment_index_new(const gchar *data, gsize length)
          * in `password: "a#b"` and cheerfully truncate the value on the way
          * back out.
          */
-        if (info->last_token_end_col < 0)
+        if (info->last_token_end_col < 0 || info->opens_flow_scalar)
             continue;
 
-        offset = (gsize)info->last_token_end_col;
-        if (offset > strlen(line))
-            continue;
+        p = line_at_column(line, info->last_token_end_col);
 
-        for (p = line + offset; *p != '\0'; p++)
+        for (; p != NULL && *p != '\0'; p++)
         {
             if (*p == '#')
             {
@@ -530,7 +616,8 @@ yaml_comment_index_has_blank_before(YamlCommentIndex *index, guint line)
 }
 
 const gchar *
-yaml_comment_index_get_trailing(YamlCommentIndex *index, guint line)
+yaml_comment_index_get_trailing(YamlCommentIndex *index, guint line,
+                                gboolean claim)
 {
     YamlLineInfo *info;
 
@@ -543,6 +630,13 @@ yaml_comment_index_get_trailing(YamlCommentIndex *index, guint line)
 
     if (info->kind != LINE_CONTENT)
         return NULL;
+
+    if (g_hash_table_contains(index->consumed, GINT_TO_POINTER((gint)line)))
+        return NULL;
+
+    /* A content line ends the walks above whether it is taken or not. */
+    if (claim && info->comment != NULL)
+        g_hash_table_add(index->consumed, GINT_TO_POINTER((gint)line));
 
     return info->comment;
 }

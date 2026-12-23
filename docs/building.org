@@ -164,6 +164,7 @@ make DEBUG=1 ASAN=1 test
 |-------------------+--------------------------------------------------------------------------------------------------------------------|
 | =test-node.c=     | YamlNode, YamlMapping, YamlSequence (scalar types, edge cases, copy, equal, hash, seal, foreach)                   |
 | =test-parser.c=   | YamlParser (loading, multi-document, immutable, reset, file I/O, error handling, null values)                      |
+| =test-writer.c=   | What the generator writes is what the parser reads back: awkward and random strings in every position, random commented documents |
 | =test-builder.c=  | YamlBuilder + YamlGenerator (all scalar types, steal/dup root, document, file output, explicit markers, roundtrip) |
 | =test-document.c= | YamlDocument (root management, seal, version directives, tag directives, JSON interop)                             |
 | =test-gobject.c=  | yaml-gobject + YamlSerializable (serialize/deserialize GObjects, from_data/to_data, roundtrip, error cases)        |

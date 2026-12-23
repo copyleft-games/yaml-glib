@@ -27,13 +27,17 @@ G_BEGIN_DECLS
 
 /*
  * Renders @root as block-style YAML, including any comments attached to
- * its nodes.
+ * its nodes.  Every string comes back from the text as it went in; the
+ * one kind that cannot, a key or value that is not UTF-8, is refused with
+ * YAML_GENERATOR_ERROR_EMIT.
  *
- * Returns: (transfer full): the document text, always newline-terminated
+ * Returns: (transfer full) (nullable): the document text, always
+ *   newline-terminated, or NULL with @error set
  */
 gchar *
-yaml_writer_render(YamlNode *root,
-                   guint     indent_spaces);
+yaml_writer_render(YamlNode  *root,
+                   guint      indent_spaces,
+                   GError   **error);
 
 G_END_DECLS
 

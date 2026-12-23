@@ -492,6 +492,97 @@ test_a_section_keeps_its_closing_comments(void)
     g_assert_cmpstr(nth_comment(tail, 0), ==, "about tail");
 }
 
+/*
+ * A '#' in a value is never copied out as a comment.  A token's column
+ * counts characters and was used as a count of bytes, so text with wide
+ * characters before a '#' was searched from the middle; and the first and
+ * last lines of a scalar that spans several were read as if they were not
+ * its text.
+ */
+static void
+test_scalar_text_is_never_a_comment(void)
+{
+    static const struct {
+        const gchar *source;
+        const gchar *written;
+    } cases[] = {
+        { "name: \"\360\237\246\234\360\237\246\234\360\237\246\234 #chan\"\n",
+          "name: '\360\237\246\234\360\237\246\234\360\237\246\234 #chan'\n" },
+        { "name: '\303\251\303\251\303\251 #x'  # \303\251t\303\251\n",
+          "name: '\303\251\303\251\303\251 #x'  # \303\251t\303\251\n" },
+        { "a: \"foo\n  # bar\"\n",       "a: 'foo # bar'\n" },
+        { "a: \"foo # bar\n  baz\"\n",   "a: 'foo # bar baz'\n" },
+        { "a: \"foo\n  # bar\"  # why\nb: 1\n",
+          "a: 'foo # bar'\nb: 1\n" },
+        { "a: |\n  foo\n  # last",       "a: |-\n  foo\n  # last\n\n" }
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS(cases); i++)
+    {
+        g_autofree gchar *text = round_trip(cases[i].source);
+
+        g_assert_cmpstr(text, ==, cases[i].written);
+    }
+}
+
+/* Its header is the only line of a block scalar a comment can be on. */
+static void
+test_block_scalar_header_comment(void)
+{
+    g_autofree gchar *once = round_trip("prompt: |  # what to say\n"
+                                        "  hello\n"
+                                        "list:\n"
+                                        "  - |-  # an entry\n"
+                                        "    a\n"
+                                        "    b\n");
+    g_autofree gchar *twice = round_trip(once);
+
+    g_assert_cmpstr(once, ==, "prompt: |  # what to say\n"
+                              "  hello\n"
+                              "\n"
+                              "list:\n"
+                              "  - |-  # an entry\n"
+                              "    a\n"
+                              "    b\n"
+                              "\n");
+    g_assert_cmpstr(twice, ==, once);
+}
+
+/* A comment after a flow collection is the key's, not each item's too. */
+static void
+test_trailing_comment_is_written_once(void)
+{
+    g_autofree gchar *flow = round_trip("f: [1, # one\n  2]  # two\n"
+                                        "z: [1, 2]  # both\n");
+    g_autofree gchar *entry = round_trip("l:\n  - id: a  # why\n    m: 1\n");
+
+    g_assert_cmpstr(flow, ==, "f:  # one\n  - 1\n  - 2  # two\n"
+                              "z:  # both\n  - 1\n  - 2\n");
+    g_assert_cmpstr(entry, ==, "l:\n  - id: a  # why\n    m: 1\n");
+}
+
+/* Lines are counted as libyaml counts them, or comments change owners. */
+static void
+test_comments_after_other_line_breaks(void)
+{
+    g_autoptr(YamlParser) parser = NULL;
+    YamlNode *root = parse_with_comments(&parser,
+                                         "\357\273\277a: 1  # one\r"
+                                         "# about b\r"
+                                         "b: 2  # two\r\n"
+                                         "c: 3  # three\n");
+    YamlMapping *mapping = yaml_node_get_mapping(root);
+    YamlNode *b = yaml_mapping_get_member(mapping, "b");
+
+    g_assert_cmpstr(yaml_node_get_trailing_comment(
+        yaml_mapping_get_member(mapping, "a")), ==, "one");
+    g_assert_cmpstr(nth_comment(b, 0), ==, "about b");
+    g_assert_cmpstr(yaml_node_get_trailing_comment(b), ==, "two");
+    g_assert_cmpstr(yaml_node_get_trailing_comment(
+        yaml_mapping_get_member(mapping, "c")), ==, "three");
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -528,6 +619,14 @@ main(int argc, char *argv[])
                     test_a_section_keeps_its_closing_comments);
     g_test_add_func("/comments/degenerate-documents",
                     test_degenerate_documents);
+    g_test_add_func("/comments/scalar-text-is-never-a-comment",
+                    test_scalar_text_is_never_a_comment);
+    g_test_add_func("/comments/block-scalar-header",
+                    test_block_scalar_header_comment);
+    g_test_add_func("/comments/trailing-written-once",
+                    test_trailing_comment_is_written_once);
+    g_test_add_func("/comments/other-line-breaks",
+                    test_comments_after_other_line_breaks);
 
     return g_test_run();
 }
