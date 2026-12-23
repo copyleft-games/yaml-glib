@@ -292,7 +292,7 @@ Creates a new integer scalar node.
 YamlNode *yaml_node_new_double(gdouble value);
 #+end_src
 
-Creates a new double scalar node. A non-finite value is spelled =.nan=, =.inf= or =-.inf=, so it is written out the way YAML reads it back.
+Creates a new double scalar node. A non-finite value is spelled =.nan=, =.inf= or =-.inf=, so it is written out the way YAML reads it back. A finite one is spelled with as many digits as it takes to read back as the same number, up to 17, and with a point whatever the locale's separator is (since 1.0.4; before that it kept six digits).
 
 *Parameters:*
 

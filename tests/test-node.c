@@ -963,6 +963,42 @@ test_sequence_nested(void)
     g_assert_cmpint(yaml_sequence_get_int_element(retrieved_seq, 1), ==, 2);
 }
 
+/*
+ * A number's text is the number: "%g" kept six digits, so a budget of
+ * 123456.78 was written as 123457.
+ */
+static void
+test_node_double_keeps_its_value(void)
+{
+    static const struct {
+        gdouble      value;
+        const gchar *text;
+    } doubles[] = {
+        { 123456.78,    "123456.78" },
+        { 1234567.5,    "1234567.5" },
+        { 1766500000.0, "1766500000" },
+        { 0.123456789,  "0.123456789" },
+        { 0.1,          "0.1" },
+        { 3.14,         "3.14" },
+        { 5.0,          "5" },
+        { -2.5e-9,      "-2.5e-09" },
+        { 1.0 / 3.0,    "0.33333333333333331" },
+        { 1.7976931348623157e308, "1.7976931348623157e+308" }
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS(doubles); i++)
+    {
+        g_autoptr(YamlNode) node = yaml_node_new_double(doubles[i].value);
+        g_autoptr(YamlNode) read = NULL;
+
+        g_assert_cmpstr(yaml_node_get_scalar(node), ==, doubles[i].text);
+
+        read = yaml_node_new_string(yaml_node_get_scalar(node));
+        g_assert_true(yaml_node_get_double(read) == doubles[i].value);
+    }
+}
+
 int
 main(
     int   argc,
@@ -1024,6 +1060,8 @@ main(
     g_test_add_func("/sequence/seal", test_sequence_seal);
     g_test_add_func("/sequence/equal", test_sequence_equal);
     g_test_add_func("/sequence/nested", test_sequence_nested);
+    g_test_add_func("/node/double_keeps_its_value",
+                    test_node_double_keeps_its_value);
 
     return g_test_run();
 }

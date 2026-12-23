@@ -426,6 +426,29 @@ yaml_node_init_int(
     return node;
 }
 
+/*
+ * format_double:
+ * @value: a finite number
+ *
+ * The shorter of the two spellings that read back as @value: fifteen
+ * significant digits when they are enough, else the seventeen that always
+ * are.  "%g" kept six, so 123456.78 was stored as 123457, and it wrote
+ * the locale's decimal comma, which is not a YAML number.
+ *
+ * Returns: (transfer full): the text
+ */
+static gchar *
+format_double(gdouble value)
+{
+    gchar buffer[G_ASCII_DTOSTR_BUF_SIZE];
+
+    g_ascii_formatd(buffer, sizeof(buffer), "%.15g", value);
+    if (g_ascii_strtod(buffer, NULL) != value)
+        g_ascii_formatd(buffer, sizeof(buffer), "%.17g", value);
+
+    return g_strdup(buffer);
+}
+
 YamlNode *
 yaml_node_init_double(
     YamlNode *node,
@@ -444,7 +467,7 @@ yaml_node_init_double(
     else if (isinf(value))
         node->data.scalar.value = g_strdup(value < 0 ? "-.inf" : ".inf");
     else
-        node->data.scalar.value = g_strdup_printf("%g", value);
+        node->data.scalar.value = format_double(value);
     node->data.scalar.style = YAML_SCALAR_STYLE_PLAIN;
     node->data.scalar.has_int = FALSE;
     node->data.scalar.has_double = TRUE;
