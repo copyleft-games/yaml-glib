@@ -235,7 +235,8 @@ yaml_schema_add_property(
     def->schema = NULL;
     def->required = required;
 
-    g_hash_table_insert(priv->properties, def->name, def);
+    /* replace, not insert: the key belongs to the definition it frees */
+    g_hash_table_replace(priv->properties, def->name, def);
 }
 
 void
@@ -263,7 +264,8 @@ yaml_schema_add_property_with_schema(
     def->schema = g_object_ref(property_schema);
     def->required = required;
 
-    g_hash_table_insert(priv->properties, def->name, def);
+    /* replace, not insert: the key belongs to the definition it frees */
+    g_hash_table_replace(priv->properties, def->name, def);
 }
 
 void

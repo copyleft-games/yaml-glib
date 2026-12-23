@@ -403,6 +403,33 @@ test_schema_null_allowed(void)
     g_object_unref(parser);
 }
 
+/*
+ * A property declared again replaces the first declaration, key and all:
+ * the table kept the old key, which the definition it freed had owned.
+ */
+static void
+test_schema_property_declared_twice(void)
+{
+    g_autoptr(YamlSchema) schema = yaml_schema_new();
+    g_autoptr(YamlSchema) nested = yaml_schema_new();
+    g_autoptr(YamlMapping) mapping = yaml_mapping_new();
+    g_autoptr(YamlNode) node = NULL;
+    g_autoptr(GError) error = NULL;
+
+    yaml_schema_set_expected_type(schema, YAML_NODE_MAPPING);
+    yaml_schema_set_expected_type(nested, YAML_NODE_SCALAR);
+    yaml_schema_set_allow_additional_properties(schema, FALSE);
+    yaml_schema_add_property(schema, "name", YAML_NODE_SEQUENCE, FALSE);
+    yaml_schema_add_property(schema, "name", YAML_NODE_SCALAR, TRUE);
+    yaml_schema_add_property_with_schema(schema, "name", nested, TRUE);
+
+    yaml_mapping_set_string_member(mapping, "name", "value");
+    node = yaml_node_new_mapping(mapping);
+
+    g_assert_true(yaml_schema_validate(schema, node, &error));
+    g_assert_no_error(error);
+}
+
 int
 main(
     int   argc,
@@ -434,6 +461,8 @@ main(
 
     /* Null handling */
     g_test_add_func("/schema/null_allowed", test_schema_null_allowed);
+    g_test_add_func("/schema/property/declared_twice",
+                    test_schema_property_declared_twice);
 
     return g_test_run();
 }
