@@ -381,6 +381,17 @@ typedef struct
     yaml_mark_t       deep_mark;  /* where, when @too_deep */
 } ConvertState;
 
+/* Internal: whether a mapping or sequence node has nothing in it. */
+static gboolean
+collection_is_empty(const yaml_node_t *ynode)
+{
+    if (ynode->type == YAML_SEQUENCE_NODE)
+        return ynode->data.sequence.items.top ==
+               ynode->data.sequence.items.start;
+
+    return ynode->data.mapping.pairs.top == ynode->data.mapping.pairs.start;
+}
+
 /*
  * Internal: Convert a libyaml node to a YamlNode.
  * Recursively processes all children.
@@ -474,10 +485,12 @@ convert_yaml_node(
         /*
          * A collection that is a sequence entry shares the line with its
          * first member (`- id: chief  # why`), and the writer puts the
-         * comment there, so the entry reports it without taking it.
+         * comment there, so the entry reports it without taking it.  An
+         * empty one has no member to leave it to.
          */
         attach_comments(node, comments, (guint)anchor_line,
-                        !(in_sequence && collection));
+                        !in_sequence || !collection ||
+                        collection_is_empty(ynode));
     }
 
     /* Handle tag */

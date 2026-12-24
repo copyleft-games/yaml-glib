@@ -556,10 +556,12 @@ test_trailing_comment_is_written_once(void)
     g_autofree gchar *flow = round_trip("f: [1, # one\n  2]  # two\n"
                                         "z: [1, 2]  # both\n");
     g_autofree gchar *entry = round_trip("l:\n  - id: a  # why\n    m: 1\n");
+    g_autofree gchar *empty = round_trip("l:\n  - [[], {}]  # none\n");
 
     g_assert_cmpstr(flow, ==, "f:  # one\n  - 1\n  - 2  # two\n"
                               "z:  # both\n  - 1\n  - 2\n");
     g_assert_cmpstr(entry, ==, "l:\n  - id: a  # why\n    m: 1\n");
+    g_assert_cmpstr(empty, ==, "l:\n  - - []  # none\n    - {}\n");
 }
 
 /* Lines are counted as libyaml counts them, or comments change owners. */
