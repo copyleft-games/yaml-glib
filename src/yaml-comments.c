@@ -40,7 +40,23 @@ struct _YamlCommentIndex {
      * the way back out.
      */
     GHashTable *consumed;
+
+    /*
+     * Where the content of a sequence entry starts, to the dash above it,
+     * for an entry whose dash has a line of its own.  The document says
+     * where the content is and nothing about the dash, whose line then
+     * read as somebody else's content: a comment on it, or above it, was
+     * nobody's and the next write dropped it.
+     */
+    GHashTable *dashes;   /* packed mark -> packed mark, both owned */
 };
+
+/* A line and column as one key. */
+static gint64
+pack_mark(guint line, guint column)
+{
+    return ((gint64)line << 32) | (gint64)column;
+}
 
 static void
 line_info_clear(YamlLineInfo *info)
@@ -82,10 +98,15 @@ extract_comment_text(const gchar *line, gsize hash_offset)
  * token passes through is genuinely not.
  */
 static gboolean
-scan_token_extents(const gchar *data, gsize length, GArray *lines)
+scan_token_extents(const gchar *data, gsize length, GArray *lines,
+                   GHashTable *dashes)
 {
     yaml_parser_t parser;
     gboolean ok = TRUE;
+    gboolean after_dash = FALSE;
+    yaml_mark_t dash;
+
+    memset(&dash, 0, sizeof(dash));
 
     if (!yaml_parser_initialize(&parser))
         return FALSE;
@@ -110,6 +131,26 @@ scan_token_extents(const gchar *data, gsize length, GArray *lines)
             yaml_token_delete(&token);
             break;
         }
+
+        /*
+         * What follows a dash is its entry's content, or, when the entry
+         * is empty, whatever comes after it -- which nothing will look up,
+         * because it is not where an entry's content starts.
+         */
+        if (after_dash && token.start_mark.line > dash.line)
+        {
+            gint64 *content = g_new(gint64, 1);
+            gint64 *above = g_new(gint64, 1);
+
+            *content = pack_mark((guint)token.start_mark.line,
+                                 (guint)token.start_mark.column);
+            *above = pack_mark((guint)dash.line, (guint)dash.column);
+            g_hash_table_replace(dashes, content, above);
+        }
+
+        after_dash = (token.type == YAML_BLOCK_ENTRY_TOKEN);
+        if (after_dash)
+            dash = token.start_mark;
 
         /* Interior lines of a multi-line token are pure content. */
         for (line = (guint)token.start_mark.line + 1;
@@ -240,6 +281,8 @@ yaml_comment_index_new(const gchar *data, gsize length)
     g_array_set_clear_func(index->lines, (GDestroyNotify)line_info_clear);
     g_array_set_size(index->lines, n_lines);
     index->consumed = g_hash_table_new(g_direct_hash, g_direct_equal);
+    index->dashes = g_hash_table_new_full(g_int64_hash, g_int64_equal,
+                                          g_free, g_free);
 
     for (line_index = 0; line_index < n_lines; line_index++)
     {
@@ -252,7 +295,7 @@ yaml_comment_index_new(const gchar *data, gsize length)
      * error, and it will do so with a line and column; a second, vaguer
      * complaint from here would only obscure it.
      */
-    if (!scan_token_extents(owned, length, index->lines))
+    if (!scan_token_extents(owned, length, index->lines, index->dashes))
         return index;
 
     for (line_index = 0; line_index < n_lines; line_index++)
@@ -321,12 +364,27 @@ yaml_comment_index_free(YamlCommentIndex *index)
 
     g_array_unref(index->lines);
     g_hash_table_destroy(index->consumed);
+    g_hash_table_destroy(index->dashes);
     g_free(index);
 }
 
+gint
+yaml_comment_index_get_dash_line(YamlCommentIndex *index, guint line,
+                                 guint column)
+{
+    const gint64 *dash;
+    gint64 content = pack_mark(line, column);
+
+    g_return_val_if_fail(index != NULL, -1);
+
+    dash = g_hash_table_lookup(index->dashes, &content);
+
+    return dash != NULL ? (gint)(*dash >> 32) : -1;
+}
+
 GPtrArray *
-yaml_comment_index_take_leading_full(YamlCommentIndex *index, guint line,
-                                     gboolean *blank_above)
+yaml_comment_index_take_entry_leading(YamlCommentIndex *index, guint line,
+                                      gint dash_line, gboolean *blank_above)
 {
     GPtrArray *out;
     GPtrArray *reversed;
@@ -371,6 +429,22 @@ yaml_comment_index_take_leading_full(YamlCommentIndex *index, guint line,
             continue;
         }
 
+        /*
+         * The entry's own dash is part of the entry, not what ends it: the
+         * comment beside it is one of the entry's, and so are those above.
+         */
+        if (cursor == dash_line)
+        {
+            if (info->comment != NULL)
+            {
+                g_ptr_array_add(reversed, g_strdup(info->comment));
+                saw_comment = TRUE;
+            }
+
+            g_hash_table_add(index->consumed, GINT_TO_POINTER(cursor));
+            continue;
+        }
+
         if (info->kind != LINE_COMMENT)
             break;
 
@@ -407,6 +481,13 @@ yaml_comment_index_take_leading_full(YamlCommentIndex *index, guint line,
     g_ptr_array_unref(reversed);
 
     return out;
+}
+
+GPtrArray *
+yaml_comment_index_take_leading_full(YamlCommentIndex *index, guint line,
+                                     gboolean *blank_above)
+{
+    return yaml_comment_index_take_entry_leading(index, line, -1, blank_above);
 }
 
 GPtrArray *

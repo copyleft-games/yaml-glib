@@ -72,6 +72,28 @@ Attachment happens outermost-first.  Conversion is depth-first, so without
 that a comment above a sequence entry would be claimed by the first scalar
 inside it, and end up buried on a value nobody was commenting about.
 
+*** A list entry owns its dash
+
+An entry can leave its dash on a line of its own:
+
+#+begin_src yaml
+agents:
+  # The first one made.
+  - # The chief
+    id: chief
+#+end_src
+
+The comment beside the dash and those above it are the entry's leading comments. The generator always starts an entry on its dash's line, so it writes them all above the dash, and a second write changes nothing:
+
+#+begin_src yaml
+agents:
+  # The first one made.
+  # The chief
+  - id: chief
+#+end_src
+
+An entry's first member has no line of its own either, so a leading comment on that member is written above the dash too. An entry with nothing in it keeps the comments beside and beneath its dash. A scalar written on a line below its key keeps the comments between the two, above the key. (All since 1.0.5; before it these comments were dropped.)
+
 *** A blank line separates
 
 A blank line ends a comment run.  That is what distinguishes a file header

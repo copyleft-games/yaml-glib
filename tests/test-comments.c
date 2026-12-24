@@ -585,6 +585,83 @@ test_comments_after_other_line_breaks(void)
         yaml_mapping_get_member(mapping, "c")), ==, "three");
 }
 
+/*
+ * An entry can leave its dash on a line of its own.  The dash's line was
+ * read as somebody else's content, so a comment on it, and every comment
+ * directly above it, belonged to nothing and was gone after one write
+ * (clawtilla VENTURE #1024).  Written again, the text stays as it is.
+ */
+static void
+test_comments_around_a_dash_on_its_own_line(void)
+{
+    static const struct {
+        const gchar *source;
+        const gchar *written;
+    } cases[] = {
+        /* the reported file */
+        { "agents:\n  # before chief\n  - # The chief\n    id: chief\n"
+          "  # before two\n  - id: two\n",
+          "agents:\n  # before chief\n  # The chief\n  - id: chief\n"
+          "  # before two\n  - id: two\n" },
+        { "- # only this\n  id: a\n",        "# only this\n- id: a\n" },
+        { "l:\n  # above\n  -\n    id: a\n", "l:\n  # above\n  - id: a\n" },
+        { "l:\n  # above\n\n  - # beside\n\n    # below\n    id: a  # last\n",
+          "l:\n  # above\n\n  # beside\n\n  # below\n  - id: a  # last\n" },
+        { "l:\n  - a\n\n  -\n    id: b\n",  "l:\n  - a\n\n  - id: b\n" },
+        /* every kind of entry */
+        { "- # s\n  text  # t\n",           "# s\n- text  # t\n" },
+        { "- # f\n  [a, b]\n",              "# f\n- - a\n  - b\n" },
+        { "- [ # f\n  a]\n",                "# f\n- - a\n" },
+        { "- # e\n  {}  # t\n",             "# e\n- {}  # t\n" },
+        { "- &x # x\n  id: a\n",            "# x\n- id: a\n" },
+        /* a list in a list, each with a dash and a comment */
+        { "- # one\n  # two\n  - # three\n    # four\n    a\n  - b\n",
+          "# one\n# two\n# three\n# four\n- - a\n  - b\n" },
+        { "k:\n  - - # in\n      id: a\n",  "k:\n  # in\n  - - id: a\n" },
+        /* an empty entry's comment is its own, not the next one's */
+        { "- # none\n- id: a\n",            "- null  # none\n- id: a\n" },
+        { "- # none\n  # opt: 1\n- id: a\n",
+          "-  # none\n  # opt: 1\n- id: a\n" },
+        /* a key's value on a line below it */
+        { "k: # t\n  # above\n  v\n",       "# above\nk: v  # t\n" },
+        { "k:\n  # above\n  v  # t\n",      "# above\nk: v  # t\n" },
+        { "k: # t\n  v  # u\n",             "# u\nk: v  # t\n" }
+    };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS(cases); i++)
+    {
+        g_autofree gchar *once = round_trip(cases[i].source);
+        g_autofree gchar *twice = round_trip(once);
+
+        g_assert_cmpstr(once, ==, cases[i].written);
+        g_assert_cmpstr(twice, ==, once);
+    }
+}
+
+/* An entry's first member's comment goes above the dash, and stays there. */
+static void
+test_first_member_comment_set_by_hand(void)
+{
+    g_autoptr(YamlParser) parser = NULL;
+    YamlNode *root = parse_with_comments(&parser, "- - id: a\n    m: 1\n");
+    YamlNode *entry;
+    g_autofree gchar *once = NULL;
+    g_autofree gchar *twice = NULL;
+
+    entry = yaml_sequence_get_element(
+        yaml_node_get_sequence(yaml_sequence_get_element(
+            yaml_node_get_sequence(root), 0)), 0);
+    yaml_node_add_leading_comment(
+        yaml_mapping_get_member(yaml_node_get_mapping(entry), "id"), "why");
+
+    once = render_with_comments(root);
+    twice = round_trip(once);
+
+    g_assert_cmpstr(once, ==, "# why\n- - id: a\n    m: 1\n");
+    g_assert_cmpstr(twice, ==, once);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -627,6 +704,10 @@ main(int argc, char *argv[])
                     test_block_scalar_header_comment);
     g_test_add_func("/comments/trailing-written-once",
                     test_trailing_comment_is_written_once);
+    g_test_add_func("/comments/dash-on-its-own-line",
+                    test_comments_around_a_dash_on_its_own_line);
+    g_test_add_func("/comments/first-member-of-an-entry",
+                    test_first_member_comment_set_by_hand);
     g_test_add_func("/comments/other-line-breaks",
                     test_comments_after_other_line_breaks);
 

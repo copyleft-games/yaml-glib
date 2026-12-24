@@ -308,12 +308,16 @@ yaml_parser_set_immutable(
  * this node's alone.  In `k: [1, 2]  # why` the key and both items sit on
  * one line; handing it to each of them wrote the comment back three
  * times.
+ *
+ * @dash_line is the line above @line that a sequence entry's dash is on,
+ * or -1.
  */
 static void
 attach_comments(
     YamlNode         *node,
     YamlCommentIndex *comments,
     guint             line,
+    gint              dash_line,
     gboolean          claim_trailing
 )
 {
@@ -321,8 +325,8 @@ attach_comments(
     const gchar *trailing;
     gboolean blank_above = FALSE;
 
-    leading = yaml_comment_index_take_leading_full(comments, line,
-                                                   &blank_above);
+    leading = yaml_comment_index_take_entry_leading(comments, line,
+                                                    dash_line, &blank_above);
 
     /*
      * With comments, the blank line that matters is the one above the
@@ -331,8 +335,11 @@ attach_comments(
     yaml_node_set_blank_before(node,
                                leading != NULL
                                ? blank_above
-                               : yaml_comment_index_has_blank_before(comments,
-                                                                     line));
+                               : (yaml_comment_index_has_blank_before(comments,
+                                                                      line) ||
+                                  (dash_line > 0 &&
+                                   yaml_comment_index_has_blank_before(
+                                       comments, (guint)dash_line))));
 
     if (leading != NULL)
     {
@@ -344,6 +351,44 @@ attach_comments(
                                                claim_trailing);
     if (trailing != NULL)
         yaml_node_set_trailing_comment(node, trailing);
+}
+
+/*
+ * Internal: the comments of a value with no members, written on a line
+ * below its key's.
+ *
+ * The key's line has been asked already, and what is between the two, or
+ * beside the value, has no member to be claimed by.  A value has room for
+ * one comment beside it; when the key's line had one, this one goes above.
+ */
+static void
+attach_value_comments(
+    YamlNode         *node,
+    YamlCommentIndex *comments,
+    guint             line
+)
+{
+    g_autoptr(GPtrArray) between = NULL;
+    const gchar *beside;
+    guint i;
+
+    between = yaml_comment_index_take_leading(comments, line);
+    for (i = 0; between != NULL && i < between->len; i++)
+    {
+        const gchar *comment = g_ptr_array_index(between, i);
+
+        if (comment != NULL)
+            yaml_node_add_leading_comment(node, comment);
+    }
+
+    beside = yaml_comment_index_get_trailing(comments, line, TRUE);
+    if (beside == NULL)
+        return;
+
+    if (yaml_node_get_trailing_comment(node) == NULL)
+        yaml_node_set_trailing_comment(node, beside);
+    else
+        yaml_node_add_leading_comment(node, beside);
 }
 
 /*
@@ -390,6 +435,26 @@ collection_is_empty(const yaml_node_t *ynode)
                ynode->data.sequence.items.start;
 
     return ynode->data.mapping.pairs.top == ynode->data.mapping.pairs.start;
+}
+
+/*
+ * Internal: whether the first member of a sequence or mapping starts on
+ * the line the collection does, where the writer will put a comment.
+ */
+static gboolean
+collection_opens_on_its_line(yaml_document_t *doc, const yaml_node_t *ynode)
+{
+    yaml_node_t *first;
+
+    if (collection_is_empty(ynode))
+        return FALSE;
+
+    first = yaml_document_get_node(
+        doc, ynode->type == YAML_SEQUENCE_NODE
+             ? *ynode->data.sequence.items.start
+             : ynode->data.mapping.pairs.start->key);
+
+    return first == NULL || first->start_mark.line <= ynode->start_mark.line;
 }
 
 /*
@@ -488,9 +553,35 @@ convert_yaml_node(
          * comment there, so the entry reports it without taking it.  An
          * empty one has no member to leave it to.
          */
-        attach_comments(node, comments, (guint)anchor_line,
-                        !in_sequence || !collection ||
-                        collection_is_empty(ynode));
+        gboolean opens = in_sequence && collection &&
+                         collection_opens_on_its_line(doc, ynode);
+        gint dash_line = in_sequence
+            ? yaml_comment_index_get_dash_line(
+                  comments, (guint)ynode->start_mark.line,
+                  (guint)ynode->start_mark.column)
+            : -1;
+
+        attach_comments(node, comments, (guint)anchor_line, dash_line,
+                        !opens);
+
+        /*
+         * A tag, an anchor, a bracket or a second dash can hold the line
+         * with the first member below it.  The writer puts that member on
+         * the dash's line, so the comment there goes above the entry.
+         */
+        if (in_sequence && collection && !opens &&
+            !collection_is_empty(ynode) &&
+            yaml_node_get_trailing_comment(node) != NULL)
+        {
+            yaml_node_add_leading_comment(node,
+                                          yaml_node_get_trailing_comment(node));
+            yaml_node_set_trailing_comment(node, NULL);
+        }
+
+        if (!in_sequence && (gint)ynode->start_mark.line > anchor_line &&
+            (!collection || collection_is_empty(ynode)))
+            attach_value_comments(node, comments,
+                                  (guint)ynode->start_mark.line);
     }
 
     /* Handle tag */

@@ -66,6 +66,30 @@ yaml_comment_index_take_leading_full(YamlCommentIndex *index,
                                      gboolean         *blank_above);
 
 /*
+ * yaml_comment_index_take_leading_full() for a sequence entry whose
+ * content starts at @line and whose dash is on @dash_line, a line above
+ * (yaml_comment_index_get_dash_line()), or -1.  The walk goes through the
+ * dash's line and takes the comment beside it.
+ *
+ * Returns: (transfer full) (nullable): a GPtrArray of gchar*, or NULL
+ */
+GPtrArray *
+yaml_comment_index_take_entry_leading(YamlCommentIndex *index,
+                                      guint             line,
+                                      gint              dash_line,
+                                      gboolean         *blank_above);
+
+/*
+ * The line (0-based) of the dash of the block sequence entry whose
+ * content starts at @line and @column, when the dash is on a line above
+ * it; -1 when it is not, or when nothing of the kind starts there.
+ */
+gint
+yaml_comment_index_get_dash_line(YamlCommentIndex *index,
+                                 guint             line,
+                                 guint             column);
+
+/*
  * The comments at the end of a block mapping that ends at @end_line
  * (0-based, the line of whatever follows it): those indented at
  * @min_column or deeper -- the mapping's members' column -- above

@@ -762,6 +762,39 @@ render_mapping(GString  *out,
     append_foot_comments(out, node, depth, indent_spaces);
 }
 
+/*
+ * Writes the comment and blank lines rendered text opens with at @depth.
+ *
+ * Returns: where the rest of @text, its first line of content, begins
+ */
+static const gchar *
+append_opening_comments(GString     *out,
+                        const gchar *text,
+                        guint        depth,
+                        guint        indent_spaces)
+{
+    while (TRUE)
+    {
+        const gchar *start = text + strspn(text, " ");
+        const gchar *end = strchr(start, '\n');
+
+        if (end == NULL || (*start != '#' && *start != '\n'))
+            return text;
+
+        if (start == end)
+        {
+            append_blank_line(out);
+        }
+        else
+        {
+            append_indent(out, depth, indent_spaces);
+            g_string_append_len(out, start, (gssize)(end - start) + 1);
+        }
+
+        text = end + 1;
+    }
+}
+
 static void
 render_sequence(GString  *out,
                 YamlNode *node,
@@ -780,8 +813,6 @@ render_sequence(GString  *out,
             continue;
 
         append_leading_comments(out, element, depth, indent_spaces);
-        append_indent(out, depth, indent_spaces);
-        g_string_append(out, "- ");
 
         if (node_is_block(element))
         {
@@ -797,7 +828,17 @@ render_sequence(GString  *out,
             guint skip;
 
             render_node(nested, element, depth + 1, indent_spaces);
-            text = nested->str;
+
+            /*
+             * The first child's own comments go above the dash: beside it
+             * they would be read back as the entry's, and move out one
+             * level more on every write.
+             */
+            text = append_opening_comments(out, nested->str, depth,
+                                           indent_spaces);
+
+            append_indent(out, depth, indent_spaces);
+            g_string_append(out, "- ");
 
             /*
              * This line's indentation and the "- " are already out.  What
@@ -810,6 +851,20 @@ render_sequence(GString  *out,
                 text++;
 
             g_string_append(out, text);
+            continue;
+        }
+
+        append_indent(out, depth, indent_spaces);
+        g_string_append(out, "- ");
+
+        if (yaml_node_get_node_type(element) == YAML_NODE_NULL &&
+            yaml_node_get_foot_comments(element) != NULL)
+        {
+            /* An entry with everything in it commented out, as for a key. */
+            g_string_truncate(out, out->len - 1);
+            append_trailing_comment(out, element);
+            g_string_append_c(out, '\n');
+            append_foot_comments(out, element, depth + 1, indent_spaces);
         }
         else
         {
