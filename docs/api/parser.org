@@ -424,7 +424,7 @@ Gets a new reference to a document by index.
 YamlDocument *yaml_parser_steal_document(YamlParser *parser, guint index);
 #+end_src
 
-Steals a document from the parser (removes it from the list).
+Steals a document from the parser (removes it from the list). The parser's reference becomes the caller's; the documents after it move up by one.
 
 *Parameters:*
 
