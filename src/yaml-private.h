@@ -187,10 +187,15 @@ yaml_node_count_expansion(
     gboolean *too_deep
 );
 
-/*
- * Internal: a set of (a, b) pointer pairs.  _add() returns FALSE when the
- * pair was already present.  Shared by the memoised equality walks and
- * schema validation, which all answer the same question once per pair.
+/**
+ * yaml_ptr_pair_set_new: (skip)
+ *
+ * Internal: a set of (a, b) pointer pairs.  yaml_ptr_pair_set_add() returns
+ * %FALSE when the pair was already present.  Shared by the memoised equality
+ * walks and schema validation, which all answer the same question once per
+ * pair.
+ *
+ * Returns: (transfer full) (element-type gpointer gpointer): an empty set
  */
 GHashTable *
 yaml_ptr_pair_set_new(void);

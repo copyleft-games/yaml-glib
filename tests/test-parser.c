@@ -1113,6 +1113,40 @@ test_generator_depth_limit(void)
     g_assert_error(error, YAML_GENERATOR_ERROR, YAML_GENERATOR_ERROR_DEPTH);
 }
 
+/*
+ * A stolen document is the caller's: the parser's reference goes with it
+ * instead of being released, and freeing the parser leaves it alone.
+ */
+static void
+test_parser_steal_document(void)
+{
+    YamlParser *parser = yaml_parser_new();
+    g_autoptr(YamlDocument) stolen = NULL;
+    g_autoptr(GError) error = NULL;
+    YamlDocument *second;
+    YamlMapping *mapping;
+
+    g_assert_true(yaml_parser_load_from_data(parser,
+                                             "a: 1\n---\nb: 2\n", -1,
+                                             &error));
+    g_assert_no_error(error);
+    second = yaml_parser_get_document(parser, 1);
+
+    stolen = yaml_parser_steal_document(parser, 0);
+    g_assert_true(YAML_IS_DOCUMENT(stolen));
+    g_assert_cmpuint(G_OBJECT(stolen)->ref_count, ==, 1);
+
+    /* the ones after it move up */
+    g_assert_cmpuint(yaml_parser_get_n_documents(parser), ==, 1);
+    g_assert_true(yaml_parser_get_document(parser, 0) == second);
+    g_assert_null(yaml_parser_steal_document(parser, 1));
+
+    g_object_unref(parser);
+
+    mapping = yaml_node_get_mapping(yaml_document_get_root(stolen));
+    g_assert_cmpint(yaml_mapping_get_int_member(mapping, "a"), ==, 1);
+}
+
 int
 main(
     int   argc,
@@ -1169,6 +1203,7 @@ main(
     g_test_add_func("/parser/depth/counts-nesting",
                     test_parser_depth_counts_nesting);
     g_test_add_func("/generator/depth/limit", test_generator_depth_limit);
+    g_test_add_func("/parser/steal_document", test_parser_steal_document);
 
     return g_test_run();
 }

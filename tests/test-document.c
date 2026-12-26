@@ -400,6 +400,36 @@ test_document_to_json_node_null_root(void)
     g_assert_cmpint(json_node_get_node_type(json_root), ==, JSON_NODE_NULL);
 }
 
+/*
+ * Keeping only a subtree: the new root is owned by nothing but the root it
+ * replaces, so it has to be referenced before that one goes.
+ */
+static void
+test_document_set_root_to_own_child(void)
+{
+    g_autoptr(YamlDocument) doc = yaml_document_new();
+    YamlMapping *inner = yaml_mapping_new();
+    YamlMapping *outer = yaml_mapping_new();
+    YamlNode *root;
+
+    yaml_mapping_set_string_member(inner, "name", "kept");
+    yaml_mapping_set_mapping_member(outer, "config", inner);
+    root = yaml_node_new_mapping(outer);
+    yaml_document_set_root(doc, root);
+    yaml_node_unref(root);
+    yaml_mapping_unref(inner);
+    yaml_mapping_unref(outer);
+
+    root = yaml_document_get_root(doc);
+    yaml_document_set_root(doc,
+                           yaml_mapping_get_member(yaml_node_get_mapping(root),
+                                                   "config"));
+
+    root = yaml_document_get_root(doc);
+    g_assert_cmpstr(yaml_mapping_get_string_member(yaml_node_get_mapping(root),
+                                                   "name"), ==, "kept");
+}
+
 /* ── main ─────────────────────────────────────────────────────────── */
 
 int
@@ -448,6 +478,8 @@ main(
     g_test_add_func("/document/from_json_node", test_document_from_json_node);
     g_test_add_func("/document/to_json_node", test_document_to_json_node);
     g_test_add_func("/document/to_json_node_null_root", test_document_to_json_node_null_root);
+    g_test_add_func("/document/set_root_to_own_child",
+                    test_document_set_root_to_own_child);
 
     return g_test_run();
 }

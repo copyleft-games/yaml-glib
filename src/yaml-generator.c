@@ -225,6 +225,7 @@ yaml_generator_set_root(
 )
 {
     YamlGeneratorPrivate *priv;
+    YamlNode *old_root;
 
     g_return_if_fail(YAML_IS_GENERATOR(generator));
 
@@ -233,10 +234,10 @@ yaml_generator_set_root(
     if (priv->root == node)
         return;
 
-    g_clear_pointer(&priv->root, yaml_node_unref);
-
-    if (node != NULL)
-        priv->root = yaml_node_ref(node);
+    /* The old root goes last: it may be all that holds the new one. */
+    old_root = priv->root;
+    priv->root = (node != NULL) ? yaml_node_ref(node) : NULL;
+    g_clear_pointer(&old_root, yaml_node_unref);
 
     g_object_notify_by_pspec(G_OBJECT(generator), properties[PROP_ROOT]);
 }
@@ -265,10 +266,8 @@ yaml_generator_set_document(
 
     priv = yaml_generator_get_instance_private(generator);
 
-    g_clear_object(&priv->document);
-
-    if (document != NULL)
-        priv->document = g_object_ref(document);
+    /* references the new one first, so setting the same one again is safe */
+    g_set_object(&priv->document, document);
 }
 
 YamlDocument *
@@ -375,14 +374,17 @@ yaml_generator_set_line_break(
 )
 {
     YamlGeneratorPrivate *priv;
+    gchar *old_line_break;
 
     g_return_if_fail(YAML_IS_GENERATOR(generator));
     g_return_if_fail(line_break != NULL);
 
     priv = yaml_generator_get_instance_private(generator);
 
-    g_free(priv->line_break);
+    /* freed last: @line_break may be the string get_line_break() gave out */
+    old_line_break = priv->line_break;
     priv->line_break = g_strdup(line_break);
+    g_free(old_line_break);
 }
 
 const gchar *

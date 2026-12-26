@@ -1489,8 +1489,11 @@ yaml_parser_steal_document(
     if (index >= priv->documents->len)
         return NULL;
 
-    doc = g_ptr_array_index(priv->documents, index);
-    g_ptr_array_remove_index(priv->documents, index);
+    /*
+     * Stolen, not removed: removing runs the array's free function, and the
+     * caller was then given a document whose reference was already gone.
+     */
+    doc = g_ptr_array_steal_index(priv->documents, index);
 
     return doc;
 }

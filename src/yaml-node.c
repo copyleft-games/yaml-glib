@@ -953,9 +953,11 @@ yaml_node_set_mapping(
         return;
     }
 
+    /* Referenced first: what is cleared may be all that holds @mapping. */
+    yaml_mapping_ref(mapping);
     yaml_node_clear_internal(node);
     node->type = YAML_NODE_MAPPING;
-    node->data.mapping = yaml_mapping_ref(mapping);
+    node->data.mapping = mapping;
 }
 
 void
@@ -1018,9 +1020,11 @@ yaml_node_set_sequence(
         return;
     }
 
+    /* Referenced first: what is cleared may be all that holds @sequence. */
+    yaml_sequence_ref(sequence);
     yaml_node_clear_internal(node);
     node->type = YAML_NODE_SEQUENCE;
-    node->data.sequence = yaml_sequence_ref(sequence);
+    node->data.sequence = sequence;
 }
 
 void
@@ -1074,6 +1078,8 @@ yaml_node_set_string(
     const gchar *value
 )
 {
+    gchar *copy;
+
     g_return_if_fail(node != NULL);
 
     if (node->immutable)
@@ -1082,9 +1088,11 @@ yaml_node_set_string(
         return;
     }
 
+    /* Copied first: @value may be text this node holds. */
+    copy = g_strdup(value);
     yaml_node_clear_internal(node);
     node->type = YAML_NODE_SCALAR;
-    node->data.scalar.value = g_strdup(value);
+    node->data.scalar.value = copy;
     node->data.scalar.style = YAML_SCALAR_STYLE_ANY;
     yaml_node_parse_scalar_internal(node);
 }
@@ -1249,6 +1257,26 @@ yaml_node_get_boolean(YamlNode *node)
 
 /* YAML-specific metadata */
 
+/*
+ * replace_text:
+ * @field: a string the node owns
+ * @text: (nullable): what it becomes
+ *
+ * The old string is freed after the new one is copied: a setter may be
+ * given what its getter returned.
+ */
+static void
+replace_text(
+    gchar       **field,
+    const gchar  *text
+)
+{
+    gchar *old = *field;
+
+    *field = g_strdup(text);
+    g_free(old);
+}
+
 void
 yaml_node_set_tag(
     YamlNode    *node,
@@ -1263,8 +1291,7 @@ yaml_node_set_tag(
         return;
     }
 
-    g_free(node->tag);
-    node->tag = g_strdup(tag);
+    replace_text(&node->tag, tag);
 }
 
 const gchar *
@@ -1289,8 +1316,7 @@ yaml_node_set_anchor(
         return;
     }
 
-    g_free(node->anchor);
-    node->anchor = g_strdup(anchor);
+    replace_text(&node->anchor, anchor);
 }
 
 const gchar *
@@ -1680,6 +1706,35 @@ yaml_node_from_json_node(JsonNode *json_node)
 }
 
 /*
+ * scalar_is_text:
+ * @node: a scalar
+ *
+ * Whether the style says what the text would not: a quoted or a block
+ * scalar is the string it spells.  The parser already drops the type of
+ * the ones it reads; this is for the ones a program builds.  A scalar with
+ * no style of its own keeps the type its text resolves to.
+ *
+ * Returns: %TRUE when @node is a string whatever it spells
+ */
+static gboolean
+scalar_is_text(YamlNode *node)
+{
+    switch (node->data.scalar.style)
+    {
+        case YAML_SCALAR_STYLE_SINGLE_QUOTED:
+        case YAML_SCALAR_STYLE_DOUBLE_QUOTED:
+        case YAML_SCALAR_STYLE_LITERAL:
+        case YAML_SCALAR_STYLE_FOLDED:
+            return TRUE;
+
+        case YAML_SCALAR_STYLE_ANY:
+        case YAML_SCALAR_STYLE_PLAIN:
+        default:
+            return FALSE;
+    }
+}
+
+/*
  * to_json_node:
  *
  * The conversion itself.  JSON has no aliases, so every reference to a
@@ -1740,7 +1795,11 @@ to_json_node(YamlNode *node)
         {
             json_node = json_node_new(JSON_NODE_VALUE);
 
-            if (node->data.scalar.has_boolean)
+            if (scalar_is_text(node))
+            {
+                json_node_set_string(json_node, node->data.scalar.value);
+            }
+            else if (node->data.scalar.has_boolean)
             {
                 json_node_set_boolean(json_node, node->data.scalar.boolean_value);
             }
@@ -1913,34 +1972,48 @@ yaml_node_get_leading_comments(YamlNode *node)
     return node->leading_comments;
 }
 
+/*
+ * copy_comment_lines:
+ * @comments: (nullable) (element-type utf8): comment lines
+ *
+ * Copied rather than referenced.  Sharing the caller's array would let a
+ * later change on their side mutate a sealed document's comments, and the
+ * arrays are a handful of short strings.  A setter copies before it frees
+ * what it replaces, which may be the array it was given.
+ *
+ * Returns: (transfer full) (nullable): the copy, or %NULL when there are
+ *   no lines
+ */
+static GPtrArray *
+copy_comment_lines(GPtrArray *comments)
+{
+    GPtrArray *copy;
+    guint i;
+
+    if (comments == NULL || comments->len == 0)
+        return NULL;
+
+    copy = g_ptr_array_new_with_free_func(g_free);
+
+    /* NULL is a blank line between two blocks, and stays one. */
+    for (i = 0; i < comments->len; i++)
+        g_ptr_array_add(copy, g_strdup(g_ptr_array_index(comments, i)));
+
+    return copy;
+}
+
 void
 yaml_node_set_leading_comments(YamlNode  *node,
                                GPtrArray *comments)
 {
-    guint comment_index;
+    GPtrArray *copy;
 
     g_return_if_fail(node != NULL);
     g_return_if_fail(!node->immutable);
 
+    copy = copy_comment_lines(comments);
     g_clear_pointer(&node->leading_comments, g_ptr_array_unref);
-
-    if (comments == NULL || comments->len == 0)
-        return;
-
-    /*
-     * Copied rather than referenced.  Sharing the caller's array would let
-     * a later change on their side mutate a sealed document's comments, and
-     * the arrays are a handful of short strings.
-     */
-    node->leading_comments = g_ptr_array_new_with_free_func(g_free);
-
-    for (comment_index = 0; comment_index < comments->len; comment_index++)
-    {
-        const gchar *line = g_ptr_array_index(comments, comment_index);
-
-        /* NULL is a blank line between two blocks, and stays one. */
-        g_ptr_array_add(node->leading_comments, g_strdup(line));
-    }
+    node->leading_comments = copy;
 }
 
 void
@@ -1972,15 +2045,15 @@ yaml_node_set_trailing_comment(YamlNode    *node,
     g_return_if_fail(node != NULL);
     g_return_if_fail(!node->immutable);
 
-    g_clear_pointer(&node->trailing_comment, g_free);
-
     /*
      * An empty trailing comment is stored as NULL rather than "": emitting
      * a bare '#' at the end of a line is not what an empty string means,
      * and it would accumulate one per round-trip.
      */
-    if (comment != NULL && *comment != '\0')
-        node->trailing_comment = g_strdup(comment);
+    if (comment != NULL && *comment == '\0')
+        comment = NULL;
+
+    replace_text(&node->trailing_comment, comment);
 }
 
 void
@@ -2008,23 +2081,15 @@ yaml_node_set_foot_comments(YamlNode  *node,
                             GPtrArray *comments,
                             gboolean   blank_before)
 {
-    guint i;
+    GPtrArray *copy;
 
     g_return_if_fail(node != NULL);
     g_return_if_fail(!node->immutable);
 
+    copy = copy_comment_lines(comments);
     g_clear_pointer(&node->foot_comments, g_ptr_array_unref);
-    node->foot_blank_before = FALSE;
-
-    if (comments == NULL || comments->len == 0)
-        return;
-
-    /* Copied, as the leading comments are; NULL stays a blank line. */
-    node->foot_comments = g_ptr_array_new_with_free_func(g_free);
-    for (i = 0; i < comments->len; i++)
-        g_ptr_array_add(node->foot_comments,
-                        g_strdup(g_ptr_array_index(comments, i)));
-    node->foot_blank_before = blank_before;
+    node->foot_comments = copy;
+    node->foot_blank_before = (copy != NULL) ? blank_before : FALSE;
 }
 
 gboolean

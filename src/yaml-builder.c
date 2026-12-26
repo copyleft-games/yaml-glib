@@ -286,14 +286,17 @@ add_value_to_context(
     BuilderFrame *frame;
     YamlMapping *mapping;
     YamlSequence *sequence;
+    YamlNode *old_root;
 
     apply_pending_metadata(builder, node);
 
     if (g_queue_is_empty(priv->stack))
     {
         /* No context - this becomes the root */
-        g_clear_pointer(&priv->root, yaml_node_unref);
+        /* the old root goes last: it may be all that holds @node */
+        old_root = priv->root;
         priv->root = yaml_node_ref(node);
+        g_clear_pointer(&old_root, yaml_node_unref);
         return;
     }
 

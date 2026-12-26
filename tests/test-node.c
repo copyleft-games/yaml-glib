@@ -999,6 +999,100 @@ test_node_double_keeps_its_value(void)
     }
 }
 
+/*
+ * A node set to something it owns itself: the new value is taken before the
+ * old one, which may be all that keeps it, is released.
+ */
+static void
+test_node_set_to_own_content(void)
+{
+    g_autoptr(YamlNode) node = yaml_node_new_mapping(NULL);
+    YamlMapping *mapping = yaml_mapping_new();
+    YamlSequence *sequence = yaml_sequence_new();
+    YamlMapping *outer = yaml_node_get_mapping(node);
+
+    yaml_mapping_set_string_member(mapping, "name", "kept");
+    yaml_mapping_set_mapping_member(outer, "inner", mapping);
+    yaml_mapping_unref(mapping);
+
+    /* a mapping held only by the mapping it replaces */
+    yaml_node_set_mapping(node, yaml_mapping_get_mapping_member(outer, "inner"));
+    mapping = yaml_node_get_mapping(node);
+    g_assert_cmpstr(yaml_mapping_get_string_member(mapping, "name"), ==, "kept");
+
+    /* and itself */
+    yaml_node_set_mapping(node, mapping);
+    g_assert_cmpuint(yaml_mapping_get_size(yaml_node_get_mapping(node)), ==, 1);
+
+    yaml_sequence_add_string_element(sequence, "kept");
+    yaml_mapping_set_sequence_member(mapping, "list", sequence);
+    yaml_sequence_unref(sequence);
+    yaml_node_set_sequence(node,
+                           yaml_mapping_get_sequence_member(mapping, "list"));
+    sequence = yaml_node_get_sequence(node);
+    g_assert_cmpstr(yaml_sequence_get_string_element(sequence, 0), ==, "kept");
+    yaml_node_set_sequence(node, sequence);
+    g_assert_cmpuint(yaml_sequence_get_length(yaml_node_get_sequence(node)),
+                     ==, 1);
+
+    /* text the node returned, whole or in part */
+    yaml_node_set_string(node, "some text");
+    yaml_node_set_string(node, yaml_node_get_string(node) + 5);
+    g_assert_cmpstr(yaml_node_get_string(node), ==, "text");
+    yaml_node_set_tag(node, "!tag");
+    yaml_node_set_tag(node, yaml_node_get_tag(node));
+    g_assert_cmpstr(yaml_node_get_tag(node), ==, "!tag");
+    yaml_node_set_anchor(node, "anchor");
+    yaml_node_set_anchor(node, yaml_node_get_anchor(node));
+    g_assert_cmpstr(yaml_node_get_anchor(node), ==, "anchor");
+
+    /* and its comments */
+    yaml_node_add_leading_comment(node, "above");
+    yaml_node_set_leading_comments(node, yaml_node_get_leading_comments(node));
+    g_assert_cmpuint(yaml_node_get_leading_comments(node)->len, ==, 1);
+    g_assert_cmpstr(g_ptr_array_index(yaml_node_get_leading_comments(node), 0),
+                    ==, "above");
+    yaml_node_set_foot_comments(node, yaml_node_get_leading_comments(node),
+                                TRUE);
+    yaml_node_set_foot_comments(node, yaml_node_get_foot_comments(node), TRUE);
+    g_assert_cmpstr(g_ptr_array_index(yaml_node_get_foot_comments(node), 0),
+                    ==, "above");
+    g_assert_true(yaml_node_get_foot_blank_before(node));
+    yaml_node_set_trailing_comment(node, "beside");
+    yaml_node_set_trailing_comment(node, yaml_node_get_trailing_comment(node));
+    g_assert_cmpstr(yaml_node_get_trailing_comment(node), ==, "beside");
+}
+
+/*
+ * A member can be removed by the very string the mapping gave out for it,
+ * which goes with the member.
+ */
+static void
+test_mapping_remove_by_own_key(void)
+{
+    g_autoptr(YamlMapping) mapping = yaml_mapping_new();
+    g_autoptr(GList) keys = NULL;
+    GList *l;
+
+    yaml_mapping_set_int_member(mapping, "first", 1);
+    yaml_mapping_set_int_member(mapping, "second", 2);
+    yaml_mapping_set_int_member(mapping, "third", 3);
+
+    g_assert_true(yaml_mapping_remove_member(mapping,
+                                             yaml_mapping_get_key(mapping, 1)));
+    g_assert_cmpuint(yaml_mapping_get_size(mapping), ==, 2);
+    g_assert_false(yaml_mapping_has_member(mapping, "second"));
+    g_assert_cmpstr(yaml_mapping_get_key(mapping, 1), ==, "third");
+
+    keys = yaml_mapping_get_members(mapping);
+    for (l = keys; l != NULL; l = l->next)
+        g_assert_true(yaml_mapping_remove_member(mapping, l->data));
+
+    g_assert_cmpuint(yaml_mapping_get_size(mapping), ==, 0);
+    g_assert_null(yaml_mapping_get_key(mapping, 0));
+    g_assert_false(yaml_mapping_remove_member(mapping, "first"));
+}
+
 int
 main(
     int   argc,
@@ -1062,6 +1156,9 @@ main(
     g_test_add_func("/sequence/nested", test_sequence_nested);
     g_test_add_func("/node/double_keeps_its_value",
                     test_node_double_keeps_its_value);
+    g_test_add_func("/node/set_to_own_content", test_node_set_to_own_content);
+    g_test_add_func("/mapping/remove_by_own_key",
+                    test_mapping_remove_by_own_key);
 
     return g_test_run();
 }

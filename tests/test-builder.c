@@ -559,6 +559,30 @@ test_generator_string_scalars_round_trip(void)
     }
 }
 
+/* As yaml_document_set_root(): the new root may be a child of the old one. */
+static void
+test_generator_set_root_to_own_child(void)
+{
+    g_autoptr(YamlGenerator) generator = yaml_generator_new();
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *text = NULL;
+    YamlSequence *sequence = yaml_sequence_new();
+    YamlNode *root;
+
+    yaml_sequence_add_string_element(sequence, "kept");
+    root = yaml_node_new_sequence(sequence);
+    yaml_sequence_unref(sequence);
+    yaml_generator_set_root(generator, root);
+    yaml_node_unref(root);
+
+    sequence = yaml_node_get_sequence(yaml_generator_get_root(generator));
+    yaml_generator_set_root(generator, yaml_sequence_get_element(sequence, 0));
+
+    text = yaml_generator_to_data(generator, NULL, &error);
+    g_assert_no_error(error);
+    g_assert_true(g_str_has_prefix(text, "kept"));
+}
+
 int
 main(
     int   argc,
@@ -591,6 +615,8 @@ main(
 
     /* Integration tests */
     g_test_add_func("/integration/roundtrip", test_roundtrip);
+    g_test_add_func("/generator/set_root_to_own_child",
+                    test_generator_set_root_to_own_child);
 
     return g_test_run();
 }

@@ -334,6 +334,8 @@ Removes a member from the mapping.
 
 *Returns:* =TRUE= if the member was removed, =FALSE= if it didn't exist.
 
+=member_name= may be a string the mapping returned for the member (=yaml_mapping_get_key()=, =yaml_mapping_get_members()=). It is freed with the member, so do not use it afterwards.
+
 --------------
 
 ** Convenience Setters
