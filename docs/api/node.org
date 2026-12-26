@@ -252,7 +252,7 @@ Creates a new sequence node.
 YamlNode *yaml_node_new_string(const gchar *value);
 #+end_src
 
-Creates a new string scalar node. Its text is resolved the way a plain scalar's is, so =yaml_node_new_string("true")= reads as a boolean and ="5"= as a number from =yaml_node_to_json_node()= and the typed getters; code that builds a boolean or number this way relies on that. The generator writes such text quoted, and =""=, ="~"= and ="null"= quoted too, so all of them read back as the string they spell. A JSON string converted by =yaml_node_from_json_node()= is not resolved.
+Creates a new string scalar node. Its text is resolved the way a plain scalar's is, so =yaml_node_new_string("true")= reads as a boolean and ="5"= as a number from =yaml_node_to_json_node()= and the typed getters; code that builds a boolean or number this way relies on that. The generator writes such text quoted, and =""=, ="~"= and ="null"= quoted too, so all of them read back as the string they spell. A JSON string converted by =yaml_node_from_json_node()= is not resolved, and neither is a scalar given a quoted, literal or folded style: =yaml_node_to_json_node()= makes both a JSON string.
 
 *Parameters:*
 

@@ -455,6 +455,57 @@ test_json_strings_stay_strings(void)
     g_assert_true(yaml_mapping_get_boolean_member(mapping, "block"));
 }
 
+/*
+ * A scalar in a quoted or block style is the string it spells, whether the
+ * parser met it or the program built it; the generator writes it so too.
+ */
+static void
+test_yaml_to_json_quoted(void)
+{
+    static const YamlScalarStyle styles[] = {
+        YAML_SCALAR_STYLE_SINGLE_QUOTED, YAML_SCALAR_STYLE_DOUBLE_QUOTED,
+        YAML_SCALAR_STYLE_LITERAL, YAML_SCALAR_STYLE_FOLDED
+    };
+    static const gchar *const texts[] = { "0123", "true", "1.5" };
+    guint i;
+    guint j;
+
+    for (i = 0; i < G_N_ELEMENTS(styles); i++)
+    {
+        for (j = 0; j < G_N_ELEMENTS(texts); j++)
+        {
+            g_autoptr(YamlNode) built = yaml_node_new_scalar(texts[j],
+                                                             styles[i]);
+            g_autoptr(YamlNode) copy = yaml_node_copy(built);
+            g_autoptr(JsonNode) json = yaml_node_to_json_node(copy);
+
+            g_assert_true(json_node_get_value_type(json) == G_TYPE_STRING);
+            g_assert_cmpstr(json_node_get_string(json), ==, texts[j]);
+        }
+    }
+
+    {
+        g_autoptr(YamlParser) parser = yaml_parser_new();
+        g_autoptr(GError) error = NULL;
+        g_autoptr(JsonNode) json = NULL;
+        JsonObject *object;
+
+        g_assert_true(yaml_parser_load_from_data(
+            parser,
+            "id: \"0123\"\nflag: 'true'\nblock: |-\n  42\nplain: 42\n",
+            -1, &error));
+        json = yaml_node_to_json_node(yaml_parser_get_root(parser));
+        object = json_node_get_object(json);
+        g_assert_cmpstr(json_object_get_string_member(object, "id"),
+                        ==, "0123");
+        g_assert_cmpstr(json_object_get_string_member(object, "flag"),
+                        ==, "true");
+        g_assert_cmpstr(json_object_get_string_member(object, "block"),
+                        ==, "42");
+        g_assert_cmpint(json_object_get_int_member(object, "plain"), ==, 42);
+    }
+}
+
 int
 main(
     int   argc,
@@ -482,6 +533,8 @@ main(
     /* Integration tests */
     g_test_add_func("/json/nested_conversion", test_nested_conversion);
     g_test_add_func("/json/document_conversion", test_document_json_conversion);
+    g_test_add_func("/json/yaml_to_json/quoted-is-a-string",
+                    test_yaml_to_json_quoted);
 
     return g_test_run();
 }

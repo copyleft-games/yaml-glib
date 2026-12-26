@@ -1706,6 +1706,35 @@ yaml_node_from_json_node(JsonNode *json_node)
 }
 
 /*
+ * scalar_is_text:
+ * @node: a scalar
+ *
+ * Whether the style says what the text would not: a quoted or a block
+ * scalar is the string it spells.  The parser already drops the type of
+ * the ones it reads; this is for the ones a program builds.  A scalar with
+ * no style of its own keeps the type its text resolves to.
+ *
+ * Returns: %TRUE when @node is a string whatever it spells
+ */
+static gboolean
+scalar_is_text(YamlNode *node)
+{
+    switch (node->data.scalar.style)
+    {
+        case YAML_SCALAR_STYLE_SINGLE_QUOTED:
+        case YAML_SCALAR_STYLE_DOUBLE_QUOTED:
+        case YAML_SCALAR_STYLE_LITERAL:
+        case YAML_SCALAR_STYLE_FOLDED:
+            return TRUE;
+
+        case YAML_SCALAR_STYLE_ANY:
+        case YAML_SCALAR_STYLE_PLAIN:
+        default:
+            return FALSE;
+    }
+}
+
+/*
  * to_json_node:
  *
  * The conversion itself.  JSON has no aliases, so every reference to a
@@ -1766,7 +1795,11 @@ to_json_node(YamlNode *node)
         {
             json_node = json_node_new(JSON_NODE_VALUE);
 
-            if (node->data.scalar.has_boolean)
+            if (scalar_is_text(node))
+            {
+                json_node_set_string(json_node, node->data.scalar.value);
+            }
+            else if (node->data.scalar.has_boolean)
             {
                 json_node_set_boolean(json_node, node->data.scalar.boolean_value);
             }
