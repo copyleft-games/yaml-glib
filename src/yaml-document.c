@@ -175,6 +175,7 @@ yaml_document_set_root(
 )
 {
     YamlDocumentPrivate *priv;
+    YamlNode *old_root;
 
     g_return_if_fail(YAML_IS_DOCUMENT(document));
 
@@ -189,10 +190,13 @@ yaml_document_set_root(
     if (priv->root == root)
         return;
 
-    g_clear_pointer(&priv->root, yaml_node_unref);
-
-    if (root != NULL)
-        priv->root = yaml_node_ref(root);
+    /*
+     * The old root goes last: the new one may be a node inside it that
+     * nothing else holds.
+     */
+    old_root = priv->root;
+    priv->root = (root != NULL) ? yaml_node_ref(root) : NULL;
+    g_clear_pointer(&old_root, yaml_node_unref);
 
     g_object_notify_by_pspec(G_OBJECT(document), properties[PROP_ROOT]);
 }

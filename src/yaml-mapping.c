@@ -225,6 +225,7 @@ yaml_mapping_remove_member(
     const gchar *member_name
 )
 {
+    g_autofree gchar *removed_key = NULL;
     guint i;
 
     g_return_val_if_fail(mapping != NULL, FALSE);
@@ -236,18 +237,26 @@ yaml_mapping_remove_member(
         return FALSE;
     }
 
-    /* Remove from ordered keys list */
+    /*
+     * Take the key out of the ordered list, without freeing it: @member_name
+     * may be this very string, from yaml_mapping_get_key() or
+     * yaml_mapping_get_members(), or the table's own copy.  The key taken
+     * outlives both, so it is what the member is looked up by.
+     */
     for (i = 0; i < mapping->keys_order->len; i++)
     {
         const gchar *key = g_ptr_array_index(mapping->keys_order, i);
         if (g_str_equal(key, member_name))
         {
-            g_ptr_array_remove_index(mapping->keys_order, i);
+            removed_key = g_ptr_array_steal_index(mapping->keys_order, i);
             break;
         }
     }
 
-    return g_hash_table_remove(mapping->members, member_name);
+    if (removed_key == NULL)
+        return FALSE;
+
+    return g_hash_table_remove(mapping->members, removed_key);
 }
 
 /* Convenience setters */

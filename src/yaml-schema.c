@@ -321,8 +321,8 @@ yaml_schema_set_element_schema(
 
     priv = yaml_schema_get_instance_private(schema);
 
-    g_clear_object(&priv->element_schema);
-    priv->element_schema = g_object_ref(element_schema);
+    /* references the new one first, so setting the same one again is safe */
+    g_set_object(&priv->element_schema, element_schema);
     priv->element_type = yaml_schema_get_expected_type(element_schema);
 }
 

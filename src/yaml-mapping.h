@@ -249,6 +249,9 @@ yaml_mapping_dup_member(
  *
  * Removes @member_name from @mapping.
  *
+ * @member_name may be the string the mapping itself returned for the
+ * member; it is freed with the member.
+ *
  * Returns: %TRUE if the member was removed, %FALSE if it didn't exist
  *
  * Since: 1.0
