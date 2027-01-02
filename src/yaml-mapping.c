@@ -149,11 +149,14 @@ yaml_mapping_get_members(YamlMapping *mapping)
     g_return_val_if_fail(mapping != NULL, NULL);
 
     list = NULL;
-    /* Return in insertion order */
-    for (i = 0; i < mapping->keys_order->len; i++)
+    /*
+     * Return in insertion order.  Prepended from the last key to the first:
+     * g_list_append() walks the whole list on every call.
+     */
+    for (i = mapping->keys_order->len; i > 0; i--)
     {
-        const gchar *key = g_ptr_array_index(mapping->keys_order, i);
-        list = g_list_append(list, (gpointer)key);
+        const gchar *key = g_ptr_array_index(mapping->keys_order, i - 1);
+        list = g_list_prepend(list, (gpointer)key);
     }
 
     return list;

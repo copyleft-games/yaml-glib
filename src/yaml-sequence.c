@@ -402,10 +402,14 @@ yaml_sequence_get_elements(YamlSequence *sequence)
     g_return_val_if_fail(sequence != NULL, NULL);
 
     list = NULL;
-    for (i = 0; i < sequence->elements->len; i++)
+    /*
+     * Prepended from the last element to the first: g_list_append() walks
+     * the whole list on every call.
+     */
+    for (i = sequence->elements->len; i > 0; i--)
     {
-        YamlNode *node = g_ptr_array_index(sequence->elements, i);
-        list = g_list_append(list, node);
+        YamlNode *node = g_ptr_array_index(sequence->elements, i - 1);
+        list = g_list_prepend(list, node);
     }
 
     return list;

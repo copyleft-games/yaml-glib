@@ -8,7 +8,19 @@
  */
 
 #include <glib.h>
+#include <time.h>
+#include <json-glib/json-glib.h>
 #include "yaml-glib.h"
+
+/* Entries in the large-container tests. */
+#define LARGE_COUNT (100000)
+
+/*
+ * CPU seconds this thread may spend listing or converting LARGE_COUNT
+ * entries.  A linear walk takes milliseconds, a quadratic one several
+ * seconds, so a loaded machine or a sanitizer build stays well clear.
+ */
+#define LARGE_CPU_LIMIT (1.5)
 
 /* Test scalar node creation and value retrieval */
 static void
@@ -1093,6 +1105,183 @@ test_mapping_remove_by_own_key(void)
     g_assert_false(yaml_mapping_remove_member(mapping, "first"));
 }
 
+/* CPU time of the calling thread, in seconds. */
+static gdouble
+thread_cpu_seconds(void)
+{
+    struct timespec now;
+
+    g_assert_cmpint(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now), ==, 0);
+
+    return (gdouble)now.tv_sec + (gdouble)now.tv_nsec / 1e9;
+}
+
+/* Listing and converting a large mapping is linear in its size. */
+static void
+test_mapping_large(void)
+{
+    g_autoptr(YamlMapping) mapping = yaml_mapping_new();
+    g_autoptr(YamlNode) node = NULL;
+    g_autoptr(JsonNode) json = NULL;
+    g_autoptr(GList) members = NULL;
+    GList *l;
+    gdouble start;
+    gdouble build_time;
+    gdouble list_time;
+    gdouble json_time;
+    guint i;
+
+    start = thread_cpu_seconds();
+    for (i = 0; i < LARGE_COUNT; i++)
+    {
+        g_autofree gchar *key = g_strdup_printf("k%u", i);
+
+        yaml_mapping_set_int_member(mapping, key, (gint64)i);
+    }
+    build_time = thread_cpu_seconds() - start;
+
+    start = thread_cpu_seconds();
+    members = yaml_mapping_get_members(mapping);
+    list_time = thread_cpu_seconds() - start;
+
+    node = yaml_node_new_mapping(mapping);
+    start = thread_cpu_seconds();
+    json = yaml_node_to_json_node(node);
+    json_time = thread_cpu_seconds() - start;
+
+    g_test_message("build %.3fs, get_members %.3fs, to_json_node %.3fs",
+                   build_time, list_time, json_time);
+
+    for (i = 0, l = members; l != NULL; i++, l = l->next)
+        g_assert_true(l->data == (gpointer)yaml_mapping_get_key(mapping, i));
+    g_assert_cmpuint(i, ==, LARGE_COUNT);
+    g_assert_cmpuint(json_object_get_size(json_node_get_object(json)), ==,
+                     LARGE_COUNT);
+
+    g_assert_cmpfloat(list_time, <, LARGE_CPU_LIMIT);
+    g_assert_cmpfloat(json_time, <, LARGE_CPU_LIMIT);
+}
+
+/* Listing and converting a large sequence is linear in its size. */
+static void
+test_sequence_large(void)
+{
+    g_autoptr(YamlSequence) sequence = yaml_sequence_new();
+    g_autoptr(YamlNode) node = NULL;
+    g_autoptr(JsonNode) json = NULL;
+    g_autoptr(GList) elements = NULL;
+    GList *l;
+    gdouble start;
+    gdouble build_time;
+    gdouble list_time;
+    gdouble json_time;
+    guint i;
+
+    start = thread_cpu_seconds();
+    for (i = 0; i < LARGE_COUNT; i++)
+        yaml_sequence_add_int_element(sequence, (gint64)i);
+    build_time = thread_cpu_seconds() - start;
+
+    start = thread_cpu_seconds();
+    elements = yaml_sequence_get_elements(sequence);
+    list_time = thread_cpu_seconds() - start;
+
+    node = yaml_node_new_sequence(sequence);
+    start = thread_cpu_seconds();
+    json = yaml_node_to_json_node(node);
+    json_time = thread_cpu_seconds() - start;
+
+    g_test_message("build %.3fs, get_elements %.3fs, to_json_node %.3fs",
+                   build_time, list_time, json_time);
+
+    for (i = 0, l = elements; l != NULL; i++, l = l->next)
+        g_assert_true(l->data == yaml_sequence_get_element(sequence, i));
+    g_assert_cmpuint(i, ==, LARGE_COUNT);
+    g_assert_cmpuint(json_array_get_length(json_node_get_array(json)), ==,
+                     LARGE_COUNT);
+
+    g_assert_cmpfloat(list_time, <, LARGE_CPU_LIMIT);
+    g_assert_cmpfloat(json_time, <, LARGE_CPU_LIMIT);
+}
+
+/* Assert that get_members() lists exactly @expected, in order. */
+static void
+assert_members(
+    YamlMapping         *mapping,
+    const gchar * const *expected
+)
+{
+    g_autoptr(GList) members = yaml_mapping_get_members(mapping);
+    GList *l;
+    guint i;
+
+    for (i = 0, l = members; l != NULL; i++, l = l->next)
+        g_assert_cmpstr(l->data, ==, expected[i]);
+    g_assert_null(expected[i]);
+}
+
+/* Order holds for 0 and 1 members, and after a remove and re-add. */
+static void
+test_mapping_members_order(void)
+{
+    g_autoptr(YamlMapping) mapping = yaml_mapping_new();
+    const gchar *none[] = { NULL };
+    const gchar *one[] = { "a", NULL };
+    const gchar *three[] = { "a", "b", "c", NULL };
+    const gchar *readded[] = { "a", "c", "b", NULL };
+
+    assert_members(mapping, none);
+    yaml_mapping_set_int_member(mapping, "a", 1);
+    assert_members(mapping, one);
+    yaml_mapping_set_int_member(mapping, "b", 2);
+    yaml_mapping_set_int_member(mapping, "c", 3);
+    assert_members(mapping, three);
+
+    g_assert_true(yaml_mapping_remove_member(mapping, "b"));
+    yaml_mapping_set_int_member(mapping, "b", 2);
+    assert_members(mapping, readded);
+}
+
+/* Assert that get_elements() lists exactly @expected, in order. */
+static void
+assert_elements(
+    YamlSequence *sequence,
+    const gint64 *expected,
+    guint         n_expected
+)
+{
+    g_autoptr(GList) elements = yaml_sequence_get_elements(sequence);
+    GList *l;
+    guint i;
+
+    for (i = 0, l = elements; l != NULL; i++, l = l->next)
+    {
+        g_assert_cmpuint(i, <, n_expected);
+        g_assert_cmpint(yaml_node_get_int(l->data), ==, expected[i]);
+    }
+    g_assert_cmpuint(i, ==, n_expected);
+}
+
+/* Order holds for 0 and 1 elements, and after a remove and re-add. */
+static void
+test_sequence_elements_order(void)
+{
+    g_autoptr(YamlSequence) sequence = yaml_sequence_new();
+    const gint64 three[] = { 1, 2, 3 };
+    const gint64 readded[] = { 1, 3, 2 };
+
+    assert_elements(sequence, three, 0);
+    yaml_sequence_add_int_element(sequence, 1);
+    assert_elements(sequence, three, 1);
+    yaml_sequence_add_int_element(sequence, 2);
+    yaml_sequence_add_int_element(sequence, 3);
+    assert_elements(sequence, three, 3);
+
+    yaml_sequence_remove_element(sequence, 1);
+    yaml_sequence_add_int_element(sequence, 2);
+    assert_elements(sequence, readded, 3);
+}
+
 int
 main(
     int   argc,
@@ -1159,6 +1348,10 @@ main(
     g_test_add_func("/node/set_to_own_content", test_node_set_to_own_content);
     g_test_add_func("/mapping/remove_by_own_key",
                     test_mapping_remove_by_own_key);
+    g_test_add_func("/mapping/large", test_mapping_large);
+    g_test_add_func("/mapping/members_order", test_mapping_members_order);
+    g_test_add_func("/sequence/large", test_sequence_large);
+    g_test_add_func("/sequence/elements_order", test_sequence_elements_order);
 
     return g_test_run();
 }
